@@ -1,0 +1,40 @@
+"""write_file.py: create or overwrite a file.   [YOU: 2.1a]"""
+
+from __future__ import annotations
+
+from typing import Any
+
+from haaarrr.tools.tool import ToolContext
+
+
+class WriteFileTool:
+    name = "write_file"
+    description = (
+        "Create a new file or completely overwrite an existing one. "
+        "To change part of an existing file, prefer edit_file. "
+        "You must read_file an existing file before overwriting it."
+    )
+    input_schema: dict[str, Any] = {
+        "type": "object",
+        "properties": {
+            "path": {"type": "string", "description": "File path, relative to the project root"},
+            "content": {"type": "string", "description": "The full new contents of the file"},
+        },
+        "required": ["path", "content"],
+    }
+    read_only = False
+
+    # TODO(2.1a): Implement execute.
+    # HINT: full = resolve_in_cwd(...). If the file EXISTS and full is not in
+    #       ctx.read_files -> raise ToolError with a message that says to read the file first.
+    #       (Stops the model clobbering a file it never looked at.)
+    # HINT: Create parent dirs: Path(full).parent.mkdir(parents=True, exist_ok=True)
+    # HINT: Write UTF-8. Then add full to ctx.read_files (the model now knows the content).
+    # HINT: Return f"Wrote {nbytes} bytes to {rel}" where nbytes = len(content.encode("utf-8"))
+    #       and rel is the path relative to ctx.cwd (use os.path.relpath).
+    # TEST: pytest tests/tools/test_files.py -k write
+    async def execute(self, input: dict[str, Any], ctx: ToolContext) -> str:
+        raise NotImplementedError("TODO(2.1a): write_file")
+
+
+write_file_tool = WriteFileTool()

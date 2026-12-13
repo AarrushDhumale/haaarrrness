@@ -1,0 +1,85 @@
+"""commands.py: slash commands for the REPL (/mode, /permissions, ...).   [YOU: 5.1d, 5.3c, 5.4d, 8.3, 11.1e]
+
+Each command takes the argument text and the shared SessionState and returns
+the message to print. They never print or exit themselves, which is what
+makes them testable. The REPL calls `handle_slash` before sending a line to the model.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Callable
+from dataclasses import dataclass, field
+
+from haaarrr.checkpoints import CheckpointStore
+from haaarrr.modes import MODES, Mode
+from haaarrr.permissions import LEVELS, PermissionLevel
+from haaarrr.skills import Skill
+
+
+@dataclass
+class SessionState:
+    mode: Mode = "code"
+    level: PermissionLevel = "manual"
+    # None = let the selector (stage 8) choose per task.
+    workflow: str | None = None
+    checkpoints: CheckpointStore = field(default_factory=CheckpointStore)
+    # name -> Skill body lookups are added in stage 11; see cmd_skill.
+    skills: dict[str, Skill] = field(default_factory=dict)
+    # Set by /skill: the REPL prepends this skill's body to the next user message.
+    pending_skill: str | None = None
+
+
+# TODO(5.1d): /mode [code|chat]
+# HINT: No argument -> "Mode: code (available: code, chat)". Valid -> set state.mode and return "Mode set to chat".
+#       Anything else -> "Unknown mode 'x'. Choose: code, chat" and leave the state alone.
+def cmd_mode(arg: str, state: SessionState) -> str:
+    raise NotImplementedError("TODO(5.1d): cmd_mode")
+
+
+# TODO(5.3c): /permissions [manual|auto-safe|yolo]
+# HINT: Same shape as cmd_mode. Setting "yolo" should ALSO say "Warning: every tool call will run without asking."
+def cmd_permissions(arg: str, state: SessionState) -> str:
+    raise NotImplementedError("TODO(5.3c): cmd_permissions")
+
+
+# TODO(5.4d): /undo
+# HINT: state.checkpoints.undo() returns a description or None. None -> "Nothing to undo."
+def cmd_undo(arg: str, state: SessionState) -> str:
+    raise NotImplementedError("TODO(5.4d): cmd_undo")
+
+
+# TODO(8.3): /workflow [name|auto]
+# HINT: Valid names come from haaarrr.workflows.base.WORKFLOW_NAMES. "auto" sets state.workflow = None.
+#       No argument -> "Workflow: auto" or "Workflow: prompt_chain". Unknown -> "Unknown workflow 'x'. Choose: ..."
+def cmd_workflow(arg: str, state: SessionState) -> str:
+    raise NotImplementedError("TODO(8.3): cmd_workflow")
+
+
+# TODO(11.1e): /skill [name]
+# HINT: No argument -> list "name: description" lines for state.skills (sorted), or "No skills loaded."
+#       Known name -> state.pending_skill = name; return f"Skill '{name}' will be used for your next message."
+#       Unknown -> "Unknown skill 'x'."
+def cmd_skill(arg: str, state: SessionState) -> str:
+    raise NotImplementedError("TODO(11.1e): cmd_skill")
+
+
+COMMANDS: dict[str, Callable[[str, SessionState], str]] = {
+    "mode": cmd_mode,
+    "permissions": cmd_permissions,
+    "undo": cmd_undo,
+    "workflow": cmd_workflow,
+    "skill": cmd_skill,
+}
+
+
+def handle_slash(line: str, state: SessionState) -> str | None:
+    """Run a slash command. Returns its message, or None if `line` is not a command. [GIVEN]"""
+    if not line.startswith("/"):
+        return None
+    name, _, arg = line[1:].partition(" ")
+    if name == "help":
+        return "Commands: " + ", ".join("/" + n for n in [*COMMANDS, "help", "exit"])
+    fn = COMMANDS.get(name)
+    if fn is None:
+        return None  # not ours (e.g. /exit): let the REPL handle it
+    return fn(arg.strip(), state)

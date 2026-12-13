@@ -1,0 +1,205 @@
+"""openrouter.py: talk to OpenRouter over plain HTTP.          [YOU: 1.2, 3.1, 3.2]
+
+OpenRouter is one API key for hundreds of models (Claude, GPT, Gemini, Llama,
+DeepSeek, free ones...). It speaks the OpenAI **Chat Completions** format, the
+lingua franca of LLM APIs, so this same adapter also works with OpenAI,
+Groq, vLLM, LM Studio and Ollama (http://localhost:11434/v1): just change
+`base_url`.
+
+We use raw HTTP (httpx) on purpose so you SEE the wire format. Once yours
+works, compare it with how pi-mono's `packages/ai` and opencode handle it.
+
+The flow:  ProviderRequest --build_request_body--> JSON body --httpx--> SSE
+           --parse_sse--> SSEEvent --events_from_openai_stream--> StreamEvent
+
+The interesting part is the IMPEDANCE MISMATCH with our internal format
+(haaarrr/types.py), which uses typed content blocks:
+  ours:   system prompt is separate
+  theirs: system is messages[0] with role "system"
+  ours:   assistant content blocks incl. tool_use { id, name, input: dict }
+  theirs: assistant { content: str|None, tool_calls: [{ id, type: "function",
+                       function: { name, arguments: "<JSON STRING>" } }] }
+  ours:   ONE user message holding [tool_result, tool_result]
+  theirs: one { role: "tool", tool_call_id, content } message PER result
+
+READ: openrouter.ai/docs/api/reference/overview        (request/response shapes)
+      openrouter.ai/docs/api/reference/streaming       (SSE, comments, errors)
+      openrouter.ai/docs/guides/features/tool-calling
+      platform.openai.com/docs/guides/function-calling (the streaming section)
+LOOK: tests/fixtures/openrouter-*.sse: real-shaped streams. Read them before coding.
+"""
+
+from __future__ import annotations
+
+from collections.abc import AsyncGenerator, AsyncIterable
+from typing import Any
+
+import httpx
+
+from haaarrr.providers.provider import ProviderRequest, StreamEvent, ToolSpec
+from haaarrr.providers.sse import SSEEvent, parse_sse
+from haaarrr.types import Message
+
+OPENROUTER_BASE_URL = "https://openrouter.ai/api/v1"
+
+# ── 1.2b: request building ───────────────────────────────────────────────────
+
+
+# TODO(1.2b): Convert our ToolSpecs to Chat Completions tool definitions:
+#   { "type": "function", "function": { "name", "description", "parameters": <input_schema> } }
+def to_openai_tools(tools: list[ToolSpec]) -> list[dict[str, Any]]:
+    raise NotImplementedError("TODO(1.2b): to_openai_tools")
+
+
+# TODO(1.2b): Convert system + our messages to the Chat Completions `messages` list.
+# HINT: Start with {"role": "system", "content": system}.
+# HINT: user message -> FIRST one {"role": "tool", "tool_call_id", "content"} per
+#       tool_result block, THEN (only if there's any text) one
+#       {"role": "user", "content": <all text blocks joined with "\n">}.
+#       (Tool results must come right after the assistant message that asked for them.)
+# HINT: assistant message -> {"role": "assistant", "content": <joined text, or None if none>}
+#       plus `tool_calls` (ONLY if there are tool_use blocks), with
+#       "arguments": json.dumps(input, separators=(",", ":")).
+#       (The compact separators matter: the tests compare '{"path":"a"}', no spaces.)
+# HINT: thinking blocks: skip them for now. In 3.2 you'll send their `details`
+#       back as `reasoning_details` on the assistant message.
+# GOTCHA: is_error has no equivalent here. Just send the content (our tools
+#         already write "Error: ..." into it).
+def to_openai_messages(system: str, messages: list[Message]) -> list[dict[str, Any]]:
+    raise NotImplementedError("TODO(1.2b): to_openai_messages")
+
+
+# TODO(1.2b): Build the JSON body for POST /chat/completions.
+# HINT: { "model", "messages", "max_tokens", "stream": True } plus `tools` (omit the
+#       key entirely when there are no tools).
+# HINT: You do NOT need `stream_options` or `usage: {"include": True}`: OpenRouter
+#       always sends usage in the last chunk (those params are deprecated there).
+#
+# TODO(3.1): Prompt caching. Without it you re-pay full price for the whole
+#            history every turn; cached prefixes cost ~10%.
+# HINT: OpenAI, DeepSeek, Gemini etc. cache automatically. Anthropic models need
+#       opting in: when req.model starts with "anthropic/", add the top-level
+#       field  "cache_control": {"type": "ephemeral"}.  OpenRouter then caches up
+#       to the end of the conversation for you.
+# HINT: Check it worked: the 2nd turn's usage should show cache_read_tokens > 0
+#       (the prompt must be > ~512-4096 tokens depending on the model).
+# READ: openrouter.ai/docs/guides/best-practices/prompt-caching
+# TEST: pytest -k "3.1"
+#
+# TODO(3.2): Reasoning. If req.effort is set, add  "reasoning": {"effort": req.effort}.
+# TEST: pytest -k "3.2"
+def build_request_body(req: ProviderRequest) -> dict[str, Any]:
+    raise NotImplementedError("TODO(1.2b): build_request_body")
+
+
+# ── 1.2c: response stream -> our StreamEvents ────────────────────────────────
+
+
+# TODO(1.2c): Turn the chunk stream into our StreamEvents, and assemble the
+#             final Message.
+#
+# Each SSE `data` is a JSON "chunk" (json.loads it), except the final literal `[DONE]`:
+#   { id, model, provider, choices: [{ index: 0, delta: {...}, finish_reason }], usage? }
+#
+#   choices[0].delta.content            -> str: yield text_delta (skip "")
+#   choices[0].delta.tool_calls[]       -> each item has an `index`. The FIRST chunk
+#        for an index carries `id` and `function.name` (yield tool_call_start);
+#        every chunk may carry a `function.arguments` FRAGMENT (yield
+#        tool_call_delta with it, and append it to that index's buffer).
+#   choices[0].finish_reason            -> "stop"->end_turn, "tool_calls"->tool_use,
+#        "length"->max_tokens, "content_filter"->refusal, anything else->end_turn
+#   usage (in the LAST chunk)           -> see below
+#   error (top-level, mid-stream)       -> yield {"type": "error", "error": <message>}
+#        and STOP: no message_done. (HTTP status was already 200, so errors that
+#        happen during generation arrive like this.)
+#
+# Our event shapes (see providers/provider.py):
+#   {"type": "text_delta", "text": ...}
+#   {"type": "tool_call_start", "id": ..., "name": ...}
+#   {"type": "tool_call_delta", "id": ..., "partial_json": ...}
+#   {"type": "message_done", "message": ..., "stop_reason": ..., "usage": Usage(...)}
+#
+# HINT: Usage: input_tokens <- prompt_tokens, output_tokens <- completion_tokens,
+#       cache_read_tokens <- prompt_tokens_details.cached_tokens,
+#       cache_write_tokens <- prompt_tokens_details.cache_write_tokens,
+#       cost_usd <- usage.cost. Only set the optional ones when present.
+# HINT: Yield message_done ONCE, when you see `[DONE]` (or the stream ends without it).
+#       Content order: one text block (if there was any text), then the tool_use
+#       blocks in index order.
+# GOTCHA: The last chunk repeats finish_reason AND carries usage. Don't emit twice.
+# GOTCHA: Some chunks have `choices: []`. Use `.get(...)` and `or` defaults everywhere.
+# GOTCHA: A tool with no arguments may stream "" (parse as {}). Unparseable
+#         JSON must NOT raise: set input to {"_parse_error": "<message>", "_raw": "<json>"}.
+#         The loop (1.3) turns that into an error tool_result the model can fix.
+# GOTCHA: OpenRouter sends keep-alive comments (": OPENROUTER PROCESSING").
+#         Your parse_sse (1.2a) already drops comments, so you never see them here.
+#
+# TODO(3.2): Reasoning. Chunks may also carry
+#   delta.reasoning            -> a string of reasoning text
+#   delta.reasoning_details[]  -> dicts like {"type": "reasoning.text", "text", "signature"?, "index"}
+#                                 or {"type": "reasoning.summary", "summary"} or
+#                                 {"type": "reasoning.encrypted", "data"}
+# HINT: Collect every reasoning_details item, in order, into one list.
+# HINT: Display: for each chunk, yield thinking_delta with delta.reasoning if it's
+#       a non-empty string; otherwise with the text/summary of its reasoning_details.
+# HINT: Put a thinking block FIRST in the final message:
+#       {"type": "thinking", "thinking": <all displayed text>, "details": <the list>}
+#       (only if there was any reasoning). Then in to_openai_messages, send
+#       `reasoning_details: block["details"]` on the assistant message, unchanged.
+# WHY: For tool use, the model needs its own reasoning back, untouched, on the
+#      next request. Drop it and Claude models lose their train of thought.
+# VERIFY: OpenRouter's docs only say the array is "built by concatenating all
+#      chunks in order". Print a raw stream once (with effort set) to see exactly
+#      what fragments look like for your model.
+# READ: openrouter.ai/docs/guides/best-practices/reasoning-tokens
+#
+# TEST: pytest tests/test_openrouter.py
+async def events_from_openai_stream(events: AsyncIterable[SSEEvent]) -> AsyncGenerator[StreamEvent, None]:
+    raise NotImplementedError("TODO(1.2c): events_from_openai_stream")
+    yield  # pragma: no cover  (delete this unreachable `yield` when you implement; it makes this an async generator)
+
+
+# ── 1.2d: the provider ───────────────────────────────────────────────────────
+
+
+class OpenRouterProvider:
+    name = "openrouter"
+
+    def __init__(
+        self,
+        api_key: str | None = None,
+        # Defaults to OPENROUTER_BASE_URL. Point it at e.g. http://localhost:11434/v1 for Ollama.
+        base_url: str | None = None,
+        # Optional app attribution, shown on openrouter.ai: sent as X-OpenRouter-Title / HTTP-Referer.
+        app_name: str | None = None,
+        app_url: str | None = None,
+        # Injectable for tests (they pass an httpx.AsyncClient backed by httpx.MockTransport).
+        client: httpx.AsyncClient | None = None,
+    ) -> None:
+        self.api_key = api_key
+        self.base_url = base_url or OPENROUTER_BASE_URL
+        self.app_name = app_name
+        self.app_url = app_url
+        self.client = client or httpx.AsyncClient(timeout=httpx.Timeout(600.0, connect=15.0))
+
+    # TODO(1.2d): POST the body and stream events back.
+    # HINT: URL: f"{self.base_url}/chat/completions"
+    # HINT: Headers: "content-type": "application/json",
+    #                "authorization": f"Bearer {api_key}" (skip if no key: Ollama doesn't need one),
+    #                "X-OpenRouter-Title": app_name, "HTTP-Referer": app_url (each only if set).
+    # HINT: Stream the response:
+    #           async with self.client.stream("POST", url, json=body, headers=headers) as res:
+    #               if res.status_code != 200: ...
+    #               async for ev in events_from_openai_stream(parse_sse(res.aiter_bytes())): yield ev
+    # HINT: If res.status_code != 200 -> yield {"type": "error", "error": f"{status}: {body text}"}
+    #       and return. Read the body with `await res.aread()` then `res.text`: it says
+    #       exactly what's wrong. Common ones: 401 bad key, 402 out of credits (or
+    #       max_tokens costs more than you have left), 429 rate limited, 400 bad model slug or field.
+    # HINT: Wrap it in try/except httpx.HTTPError (and OSError) and yield an error event
+    #       on network failure. Never raise out of stream(): the loop expects events.
+    # HINT: Abort: check `req.signal is not None and req.signal.is_set()` while iterating;
+    #       if set, yield {"type": "error", "error": "aborted"} and return.
+    # LATER: retry 429 / 502 / 503 with exponential backoff, honoring `retry-after`.
+    async def stream(self, req: ProviderRequest) -> AsyncGenerator[StreamEvent, None]:
+        raise NotImplementedError("TODO(1.2d): OpenRouterProvider.stream")
+        yield  # pragma: no cover  (delete this unreachable `yield` when you implement)

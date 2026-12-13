@@ -1,0 +1,12 @@
+data: {"id":"gen-1765300000-abc","provider":"Anthropic","model":"anthropic/claude-sonnet-5.5","object":"chat.completion.chunk","created":1765300000,"choices":[{"index":0,"delta":{"role":"assistant","content":"","reasoning":"The user wants ","reasoning_details":[{"type":"reasoning.text","text":"The user wants ","format":"anthropic-claude-v1","index":0}]},"finish_reason":null}]}
+
+data: {"id":"gen-1765300000-abc","provider":"Anthropic","model":"anthropic/claude-sonnet-5.5","object":"chat.completion.chunk","created":1765300000,"choices":[{"index":0,"delta":{"role":"assistant","content":"","reasoning":"the README.","reasoning_details":[{"type":"reasoning.text","text":"the README.","format":"anthropic-claude-v1","index":0}]},"finish_reason":null}]}
+
+data: {"id":"gen-1765300000-abc","provider":"Anthropic","model":"anthropic/claude-sonnet-5.5","object":"chat.completion.chunk","created":1765300000,"choices":[{"index":0,"delta":{"role":"assistant","content":"","reasoning_details":[{"type":"reasoning.text","signature":"EqQBCgIYAhIM1gbcDa9G","format":"anthropic-claude-v1","index":0}]},"finish_reason":null}]}
+
+data: {"id":"gen-1765300000-abc","provider":"Anthropic","model":"anthropic/claude-sonnet-5.5","object":"chat.completion.chunk","created":1765300000,"choices":[{"index":0,"delta":{"role":"assistant","content":"On it."},"finish_reason":null}]}
+
+data: {"id":"gen-1765300000-abc","provider":"Anthropic","model":"anthropic/claude-sonnet-5.5","object":"chat.completion.chunk","created":1765300000,"choices":[{"index":0,"delta":{"role":"assistant","content":""},"finish_reason":"stop","native_finish_reason":"end_turn"}],"usage":{"prompt_tokens":40,"completion_tokens":25,"total_tokens":65,"cost":0.0004,"completion_tokens_details":{"reasoning_tokens":18}}}
+
+data: [DONE]
+
