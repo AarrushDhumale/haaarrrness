@@ -55,5 +55,45 @@ class SSEEvent:
 #
 # TEST: pytest tests/test_sse.py
 async def parse_sse(body: AsyncIterable[bytes]) -> AsyncGenerator[SSEEvent, None]:
-    raise NotImplementedError("TODO(1.2a): parse_sse")
-    yield  # pragma: no cover  (this unreachable `yield` is what makes it an async generator; delete it when you implement)
+    decoder = codecs.getincrementaldecoder("utf-8")()
+    buffer = ""
+    data_lines: list[str] = []
+    event_name: str | None = None
+
+    def handle(line: str) -> SSEEvent | None:
+        nonlocal data_lines, event_name
+        if line == "":
+            if not data_lines:
+                event_name = None
+                return None
+            event = SSEEvent(data="\n".join(data_lines), event=event_name)
+            data_lines = []
+            event_name = None
+            return event
+        if line.startswith(":"):
+            return None
+        field, _, value = line.partition(":")
+        if value.startswith(" "):
+            value = value[1:]
+        if field == "event":
+            event_name = value
+        elif field == "data":
+            data_lines.append(value)
+        return None
+
+    async for chunk in body:
+        buffer += decoder.decode(chunk)
+        while "\n" in buffer:
+            line, buffer = buffer.split("\n", 1)
+            event = handle(line.removesuffix("\r"))
+            if event is not None:
+                yield event
+
+    buffer += decoder.decode(b"", final=True)
+    if buffer:
+        event = handle(buffer.removesuffix("\r"))
+        if event is not None:
+            yield event
+    event = handle("")
+    if event is not None:
+        yield event

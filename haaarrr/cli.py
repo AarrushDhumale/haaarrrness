@@ -7,7 +7,21 @@
 
 from __future__ import annotations
 
+import json
+import os
+import sys
 from dataclasses import dataclass
+from datetime import date
+
+from haaarrr.agent.loop import AgentOptions, PermissionGate, run_turn
+from haaarrr.agent.system_prompt import PromptEnv, build_system_prompt
+from haaarrr.config import load_config, load_dotenv
+from haaarrr.permissions import PermissionChecker, allow_all
+from haaarrr.providers.openrouter import OpenRouterProvider
+from haaarrr.tools.index import default_registry
+from haaarrr.tools.tool import new_tool_context
+from haaarrr.types import Message, text_of
+from haaarrr.ui.repl import ReplOptions, ask_permission, start_repl
 
 HELP = """haaarrr: a tiny coding agent
 
@@ -63,7 +77,38 @@ class CliArgs:
 #       --max-cost not a number -> ValueError("Invalid --max-cost: x"). (--yolo stays its own field; main treats it as permissions "yolo".)
 # TEST: pytest tests/test_cli.py
 def parse_args(argv: list[str]) -> CliArgs:
-    raise NotImplementedError("TODO(1.1a): parse_args")
+    args = CliArgs()
+    i = 0
+    while i < len(argv):
+        arg = argv[i]
+
+        if arg in ("-p", "--print", "-m", "--model", "-r", "--resume"):
+            if i + 1 >= len(argv):
+                raise ValueError(f"Missing value for {arg}")
+            value = argv[i + 1]
+            if arg in ("-p", "--print"):
+                args.prompt = value
+            elif arg in ("-m", "--model"):
+                args.model = value
+            else:
+                args.resume = value
+            i += 2
+        elif arg == "--json":
+            args.json = True
+            i += 1
+        elif arg in ("-c", "--continue"):
+            args.continue_last = True
+            i += 1
+        elif arg == "--yolo":
+            args.yolo = True
+            i += 1
+        elif arg in ("-h", "--help"):
+            args.help = True
+            i += 1
+        else:
+            raise ValueError(f"Unknown option: {arg}")
+
+    return args
 
 
 # TODO(1.1b): Wire everything together and return a process exit code.
@@ -93,4 +138,81 @@ def parse_args(argv: list[str]) -> CliArgs:
 #   print_flow / a Tracer subscriber to show decisions when --explain is set.
 # NOTE: do steps 1-6 first and get "-p" working; add sessions (stage 4) and the REPL (1.6) later.
 async def main(argv: list[str]) -> int:
-    raise NotImplementedError("TODO(1.1b): main")
+    try:
+        args = parse_args(argv)
+    except ValueError as e:
+        print(f"error: {e}\n\n{HELP}", file=sys.stderr)
+        return 2
+    if args.help:
+        print(HELP)
+        return 0
+
+    load_dotenv()
+    cfg = load_config()
+    if not cfg.api_key:
+        print("Set OPENROUTER_API_KEY in .env (get one at openrouter.ai/keys)", file=sys.stderr)
+        return 1
+    model = args.model or cfg.model
+
+    cwd = os.getcwd()
+    provider = OpenRouterProvider(
+        api_key=cfg.api_key, base_url=cfg.base_url, app_name=cfg.app_name, app_url=cfg.app_url
+    )
+    registry = default_registry()
+    ctx = new_tool_context(cwd)
+    # Project instructions (AGENTS.md) arrive in stage 4.3; pass None until then.
+    system = build_system_prompt(
+        PromptEnv(
+            cwd=cwd,
+            platform=sys.platform,
+            date=date.today().isoformat(),
+            tool_names=registry.names(),
+            project_instructions=None,
+        )
+    )
+
+    if args.yolo:
+        permissions: PermissionGate | None = allow_all
+    elif args.prompt is not None:
+        # Headless: nobody is there to answer, so asks are denied.
+        permissions = PermissionChecker()
+    else:
+        permissions = PermissionChecker(prompt=ask_permission)
+
+    agent = AgentOptions(
+        provider=provider,
+        model=model,
+        system=system,
+        tools=registry,
+        ctx=ctx,
+        max_tokens=cfg.max_tokens,
+        effort=cfg.effort,
+        permissions=permissions,
+    )
+    history: list[Message] = []  # stage 4.1: load from a session for -c / -r
+
+    if args.prompt is not None:
+        result = await run_turn(history, args.prompt, agent)
+        last = history[-1] if history else None
+        text = text_of(last) if last is not None and last["role"] == "assistant" else ""
+        if args.json:
+            print(
+                json.dumps(
+                    {
+                        "text": text,
+                        "stop_reason": result.stop_reason,
+                        "usage": {
+                            "input_tokens": result.usage.input_tokens,
+                            "output_tokens": result.usage.output_tokens,
+                            "cost_usd": result.usage.cost_usd,
+                        },
+                        "error": result.error,
+                    }
+                )
+            )
+        else:
+            print(text)
+        return 0 if result.error is None else 1
+
+    await start_repl(ReplOptions(agent=agent, history=history, model=model))
+    return 0
