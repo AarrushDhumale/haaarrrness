@@ -2,9 +2,12 @@
 
 from __future__ import annotations
 
+import os
+from pathlib import Path
 from typing import Any
 
-from haaarrr.tools.tool import ToolContext
+from haaarrr.tools.paths import resolve_in_cwd
+from haaarrr.tools.tool import ToolContext, ToolError
 
 
 class WriteFileTool:
@@ -34,7 +37,18 @@ class WriteFileTool:
     #       and rel is the path relative to ctx.cwd (use os.path.relpath).
     # TEST: pytest tests/tools/test_files.py -k write
     async def execute(self, input: dict[str, Any], ctx: ToolContext) -> str:
-        raise NotImplementedError("TODO(2.1a): write_file")
+        full = resolve_in_cwd(ctx.cwd, str(input["path"]))
+        path = Path(full)
+        rel = os.path.relpath(full, ctx.cwd)
+
+        if path.exists() and full not in ctx.read_files:
+            raise ToolError(f"Read the file first with read_file before overwriting: {rel}")
+
+        content = str(input["content"])
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(content, encoding="utf-8")
+        ctx.read_files.add(full)
+        return f"Wrote {len(content.encode('utf-8'))} bytes to {rel}"
 
 
 write_file_tool = WriteFileTool()

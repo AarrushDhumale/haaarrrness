@@ -6,9 +6,12 @@ COMPARE: pi and Claude Code both just shell out to rg.
 
 from __future__ import annotations
 
+import asyncio
 from typing import Any
 
-from haaarrr.tools.tool import ToolContext
+from haaarrr.tools.paths import resolve_in_cwd
+from haaarrr.tools.tool import ToolContext, ToolError
+from haaarrr.tools.truncate import truncate_middle
 
 MAX_GREP_CHARS = 20_000
 
@@ -45,7 +48,37 @@ class GrepTool:
     #         into a ToolError telling the user to install ripgrep.
     # TEST: pytest tests/tools/test_shell.py -k grep
     async def execute(self, input: dict[str, Any], ctx: ToolContext) -> str:
-        raise NotImplementedError("TODO(2.2): grep")
+        pattern = str(input["pattern"])
+        search_path = str(input.get("path") or ".")
+        resolve_in_cwd(ctx.cwd, search_path)  # reject escapes before running rg
+
+        args = ["rg", "--line-number", "--no-heading", "--color", "never"]
+        if input.get("case_insensitive"):
+            args.append("-i")
+        if input.get("glob"):
+            args += ["--glob", str(input["glob"])]
+        args += ["--", pattern, search_path]
+
+        try:
+            proc = await asyncio.create_subprocess_exec(
+                *args,
+                cwd=ctx.cwd,
+                stdout=asyncio.subprocess.PIPE,
+                stderr=asyncio.subprocess.PIPE,
+            )
+        except FileNotFoundError:
+            raise ToolError("ripgrep (rg) is not installed. Install it with: sudo apt install ripgrep") from None
+
+        out, err = await proc.communicate()
+        if proc.returncode == 1:
+            return "No matches found."
+        if proc.returncode != 0:
+            message = err.decode("utf-8", errors="replace").strip()
+            raise ToolError(message or f"rg failed with exit code {proc.returncode}")
+
+        lines = out.decode("utf-8", errors="replace").splitlines()
+        cleaned = [line[2:] if line.startswith("./") else line for line in lines]
+        return truncate_middle("\n".join(cleaned), MAX_GREP_CHARS)
 
 
 grep_tool = GrepTool()

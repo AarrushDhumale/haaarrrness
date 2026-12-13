@@ -11,9 +11,12 @@ COMPARE: opencode's edit tool tries several fuzzy-matching strategies;
 
 from __future__ import annotations
 
+import os
+from pathlib import Path
 from typing import Any
 
-from haaarrr.tools.tool import ToolContext
+from haaarrr.tools.paths import resolve_in_cwd
+from haaarrr.tools.tool import ToolContext, ToolError
 
 
 class EditFileTool:
@@ -49,7 +52,37 @@ class EditFileTool:
     # HINT: Return f"Edited {rel} ({n} replacement{'s' if n != 1 else ''})".
     # TEST: pytest tests/tools/test_files.py -k edit
     async def execute(self, input: dict[str, Any], ctx: ToolContext) -> str:
-        raise NotImplementedError("TODO(2.1b): edit_file")
+        path_text = str(input["path"])
+        full = resolve_in_cwd(ctx.cwd, path_text)
+        path = Path(full)
+        if not path.is_file():
+            raise ToolError(f"File not found: {path_text}")
+        if full not in ctx.read_files:
+            raise ToolError(f"Read the file first with read_file before editing: {path_text}")
+
+        old = str(input["old_string"])
+        new = str(input["new_string"])
+        if old == new:
+            raise ToolError("old_string and new_string are identical: no change")
+        if not old:
+            raise ToolError("old_string must not be empty")
+
+        content = path.read_text(encoding="utf-8")
+        found = content.count(old)
+        if found == 0:
+            raise ToolError(f"old_string not found in {path_text}. Check whitespace and exact text.")
+        replace_all = bool(input.get("replace_all"))
+        if found > 1 and not replace_all:
+            raise ToolError(
+                f"old_string found {found} times in {path_text}; "
+                "add more surrounding context to make it unique, or set replace_all"
+            )
+
+        updated = content.replace(old, new, -1 if replace_all else 1)
+        path.write_text(updated, encoding="utf-8")
+        rel = os.path.relpath(full, ctx.cwd)
+        count = found if replace_all else 1
+        return f"Edited {rel} ({count} replacement{'s' if count != 1 else ''})"
 
 
 edit_file_tool = EditFileTool()
