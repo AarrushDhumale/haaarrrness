@@ -7,15 +7,15 @@ This file exists so a new session — human or agent — can resume without re-r
 ## Where things stand
 
 - **Repo:** `github.com/AarrushDhumale/haaarrrness` (private), branch `main`, clean tree.
-- **Latest commit:** `99ca5ad` — *Implement write, edit, and grep tools*.
-- **Template vs implementation:** the scaffold (all 102 stubs, 255 tests, wiring, docs) is complete. Implementation of the stubs has started: **99 of 255 tests pass**, 156 fail with `TODO(x.y)`. **Stages 1 and the tool layer of stage 2 are implemented.**
+- **Latest commit:** `e701ca3` — *Implement permission rules and prompt*.
+- **Template vs implementation:** the scaffold (all 102 stubs, 255 tests, wiring, docs) is complete. Implementation of the stubs has started: **113 of 255 tests pass**, 142 fail with `TODO(x.y)`. **Stages 1 and 2 are implemented.**
 - **Answer key:** a complete private implementation lives outside this repo at `../haaarrr-answer-key` (255/255, `mypy` clean). It is a reference for unblocking, not for bulk copying, and it must never be pushed to this repo.
 
 ### Setup and commands
 
 ```bash
 cd /home/aarrush/personal/projects/haaarrr
-.venv/bin/pytest -q                    # 99 passed, 156 failed (current state)
+.venv/bin/pytest -q                    # 113 passed, 142 failed (current state)
 .venv/bin/pytest -k "1_3" -q           # one section at a time
 .venv/bin/mypy haaarrr tests           # strict; currently clean
 .venv/bin/python -m haaarrr --help     # works
@@ -50,8 +50,13 @@ cd /home/aarrush/personal/projects/haaarrr
 | 2.1a | `haaarrr/tools/write_file.py` | `write_file`: parent dirs, read-before-overwrite guard, records the write, byte count | 4 |
 | 2.1b | `haaarrr/tools/edit_file.py` | `edit_file`: read-before-edit, unique exact match, `replace_all`, literal replacement, clear errors | 5 |
 | 2.2 | `haaarrr/tools/grep.py` | `grep`: ripgrep wrapper with `--`, `-i`, globs; no-match vs error exit codes; missing `rg` → `ToolError`; output cap | 5 |
+| 2.4a | `haaarrr/permissions.py` | `subject_of`: command for bash, path for file tools, pattern for grep | 1 |
+| 2.4b | `haaarrr/permissions.py` | `match_pattern`: whole-string match, `*` crosses newlines, everything else literal | 4 |
+| 2.4c | `haaarrr/permissions.py` | `evaluate`: matching rules, deny > allow > ask, read-only default allow | 5 |
+| 2.4d | `haaarrr/permissions.py` | `PermissionChecker.check`: prompt on ask, `once`/`always`/`deny`, `always` appends an exact rule, no prompt → deny | 4 |
+| 2.4e | `haaarrr/ui/repl.py` | `ask_permission`: show the call, read `y/a/n` off the event loop, EOF denies | 0 (manual) |
 
-**99 passing** = 1.1a 3 + 1.2 (12 + 6 + 11) + 1.3 (6 + 10) + 2.5 3 + given `test_5_5` 1 + 1.4b 4 + 1.5 (9 + 5 + 4 + 5) + 2.3 (3 + 3) + 2.1 (4 + 5) + 2.2 5.
+**113 passing** = 1.1a 3 + 1.2 (12 + 6 + 11) + 1.3 (6 + 10) + 2.5 3 + given `test_5_5` 1 + 1.4b 4 + 1.5 (9 + 5 + 4 + 5) + 2.3 (3 + 3) + 2.1 (4 + 5) + 2.2 5 + 2.4 (1 + 4 + 5 + 4).
 
 ### Manual checks for 1.1b
 
@@ -69,7 +74,7 @@ python -m haaarrr -p "hi"       → "Set OPENROUTER_API_KEY ...", exit 1
 - **3.1/3.2 are untouched.** `to_openai_messages` currently skips thinking blocks and `build_request_body` has no `cache_control` or `reasoning`; the four `test_openrouter.py` 3.x tests stay red until those stages.
 - **2.5 was implemented early** inside `run_turn` because abort semantics cannot be bolted on cleanly later.
 - **2.3 was implemented early** (`truncate_middle`, bash timeout/abort) because 1.5d depends on both: bash output must be capped and a hung command must be killable.
-- **1.6 is written but not yet exercised.** It has no automated tests, and a real run needs `2.4d`/`2.4e` (permission checks + prompt, currently stubs) and an `OPENROUTER_API_KEY`. Verify by hand once stage 2 lands.
+- **1.6 is written but has not had a live run yet.** It has no automated tests; exercising it needs an `OPENROUTER_API_KEY` (no `.env` exists yet). The permission dependencies (`2.4d`/`2.4e`) are now implemented, so it is ready for a manual pass.
 
 ## Remaining
 
@@ -92,20 +97,23 @@ Stage test totals (scaffold), for planning:
 
 ### Next, in order
 
-Stage 1 is complete; the tool layer of stage 2 is done. Continue with the rest of stage 2:
+Stage 2 is implemented. Before more code, do the first **live** run (this is the stage 2 "done when"):
 
-1. **2.4a** — `permissions.py::subject_of`: what a rule pattern matches (bash command, file path, grep pattern).
-2. **2.4b** — `match_pattern`: `*`-only glob, whole subject, literal everything else.
-3. **2.4c** — `evaluate`: rule precedence (deny wins), read-only default allow, everything else ask.
-4. **2.4d** — `PermissionChecker.check`: ask → prompt → once/always/deny; no prompt means deny (headless).
-5. **2.4e** — `ui/repl.py::ask_permission`: print the call, read `y/a/n` in a thread, EOF denies.
-6. Then verify by hand: `python -m haaarrr -p "..."` with a key, and the REPL. This is the stage 2 "done when": ask it to add a flag, update tests, run them, and fix failures.
-7. Then stage 3 (`3.1` caching, `3.2` reasoning, optional `3.3` Anthropic adapter) and stage 4 (sessions, compaction, `AGENTS.md` — where `1.1b`'s `project_instructions=None` gets wired up).
+1. Create `.env` with `OPENROUTER_API_KEY=...` from `openrouter.ai/keys`.
+2. Read-only smoke test (headless allows read tools): `.venv/bin/python -m haaarrr -p "Read README.md and list the tools in one line"`.
+3. Write-capable smoke test: `.venv/bin/python -m haaarrr -p "add a short docstring to haaarrr/tools/truncate.py, then run pytest -k 2_3a" --yolo`.
+4. Interactive: `.venv/bin/python -m haaarrr`, then try a small edit and answer the permission prompt.
+
+Then continue the roadmap:
+
+5. **Stage 3** — `3.1` prompt caching (`cache_control` for `anthropic/*`), `3.2` reasoning (`reasoning` request field, streamed `reasoning_details` → thinking block, sent back unchanged), optional `3.3a–d` Anthropic Messages adapter.
+6. **Stage 4** — `4.1` JSONL sessions (`-c`/`-r`), `4.2` compaction, `4.3` `AGENTS.md` loading (then wire it into `main` in place of `project_instructions=None`).
+7. **Stage 5** — implement `LeveledChecker`/`level_decision` and `safety.classify_command`, add the stage-5 CLI flags, and replace the stage-1 `main` wiring with `app.build_stack`. From there, stages 6–11 follow `docs/ROADMAP.md`.
 
 ### Dependencies worth remembering
 
 - `1.6` (REPL) is written but cannot be exercised until `2.4d` (permission check) and `2.4e` (permission prompt) are implemented, and a key is configured.
-- `2.4` (permissions) is required for a usable headless run: `main` installs `PermissionChecker()`, which currently raises until `2.4d` exists.
+- `2.4` is implemented, so headless runs no longer die on a permission stub. Note that headless mode still **denies** "ask" decisions by design; use `--yolo` for the first live tests.
 - `4.3` is the missing half of `1.1b`'s system prompt; `4.1` is the missing half of session flags.
 - Stage 5 extends code written in stages 1–2 (`cli.py`, `permissions.py`, `modes.py`, `ui/*`), so keep those edits additive.
 
