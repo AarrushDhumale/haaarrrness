@@ -39,7 +39,7 @@ import httpx
 
 from haaarrr.providers.provider import ProviderRequest, StreamEvent, ToolSpec
 from haaarrr.providers.sse import SSEEvent, parse_sse
-from haaarrr.types import Message
+from haaarrr.types import Message, Usage
 
 OPENROUTER_BASE_URL = "https://openrouter.ai/api/v1"
 
@@ -215,8 +215,106 @@ def build_request_body(req: ProviderRequest) -> dict[str, Any]:
 #
 # TEST: pytest tests/test_openrouter.py
 async def events_from_openai_stream(events: AsyncIterable[SSEEvent]) -> AsyncGenerator[StreamEvent, None]:
-    raise NotImplementedError("TODO(1.2c): events_from_openai_stream")
-    yield  # pragma: no cover  (delete this unreachable `yield` when you implement; it makes this an async generator)
+    text_parts: list[str] = []
+    tool_buffers: dict[int, dict[str, Any]] = {}
+    tool_order: list[int] = []
+    finish: str | None = None
+    usage_raw: dict[str, Any] = {}
+
+    def stop_reason(name: str | None) -> str:
+        return {
+            "stop": "end_turn",
+            "tool_calls": "tool_use",
+            "length": "max_tokens",
+            "content_filter": "refusal",
+        }.get(name or "", "end_turn")
+
+    async for event in events:
+        if event.data.strip() == "[DONE]":
+            break
+        try:
+            chunk = json.loads(event.data)
+        except json.JSONDecodeError:
+            continue
+
+        if "error" in chunk:
+            error = chunk["error"]
+            if isinstance(error, dict):
+                message = str(error.get("message") or error)
+                code = error.get("code")
+                if code is not None:
+                    message = f"{code}: {message}"
+            else:
+                message = str(error)
+            yield {"type": "error", "error": message}
+            return
+
+        if chunk.get("usage"):
+            usage_raw = chunk["usage"]
+
+        choices = chunk.get("choices") or []
+        if not choices:
+            continue
+        choice = choices[0]
+        delta = choice.get("delta") or {}
+
+        content = delta.get("content")
+        if isinstance(content, str) and content:
+            text_parts.append(content)
+            yield {"type": "text_delta", "text": content}
+
+        for call in delta.get("tool_calls") or []:
+            index = int(call.get("index") or 0)
+            function = call.get("function") or {}
+            if index not in tool_buffers:
+                tool_buffers[index] = {"id": call.get("id") or "", "name": function.get("name") or "", "args": []}
+                tool_order.append(index)
+                yield {"type": "tool_call_start", "id": tool_buffers[index]["id"], "name": tool_buffers[index]["name"]}
+            else:
+                if call.get("id"):
+                    tool_buffers[index]["id"] = call["id"]
+                if function.get("name"):
+                    tool_buffers[index]["name"] = function["name"]
+            fragment = function.get("arguments")
+            if isinstance(fragment, str) and fragment:
+                tool_buffers[index]["args"].append(fragment)
+                yield {"type": "tool_call_delta", "id": tool_buffers[index]["id"], "partial_json": fragment}
+
+        if choice.get("finish_reason"):
+            finish = choice["finish_reason"]
+
+    blocks: list[dict[str, Any]] = []
+    joined = "".join(text_parts)
+    if joined:
+        blocks.append({"type": "text", "text": joined})
+    for index in tool_order:
+        call = tool_buffers[index]
+        raw = "".join(call["args"])
+        tool_input: dict[str, Any]
+        if raw.strip():
+            try:
+                parsed = json.loads(raw)
+                tool_input = parsed if isinstance(parsed, dict) else {"_parse_error": "Expected a JSON object", "_raw": raw}
+            except json.JSONDecodeError as e:
+                tool_input = {"_parse_error": str(e), "_raw": raw}
+        else:
+            tool_input = {}
+        blocks.append({"type": "tool_use", "id": call["id"], "name": call["name"], "input": tool_input})
+
+    details = usage_raw.get("prompt_tokens_details") or {}
+    usage = Usage(
+        input_tokens=int(usage_raw.get("prompt_tokens") or 0),
+        output_tokens=int(usage_raw.get("completion_tokens") or 0),
+        cache_read_tokens=details.get("cached_tokens"),
+        cache_write_tokens=details.get("cache_write_tokens"),
+        cost_usd=usage_raw.get("cost"),
+    )
+    yield {
+        "type": "message_done",
+        "message": {"role": "assistant", "content": blocks},
+        "stop_reason": stop_reason(finish),
+        "usage": usage,
+    }
 
 
 # ── 1.2d: the provider ───────────────────────────────────────────────────────
@@ -261,5 +359,29 @@ class OpenRouterProvider:
     #       if set, yield {"type": "error", "error": "aborted"} and return.
     # LATER: retry 429 / 502 / 503 with exponential backoff, honoring `retry-after`.
     async def stream(self, req: ProviderRequest) -> AsyncGenerator[StreamEvent, None]:
-        raise NotImplementedError("TODO(1.2d): OpenRouterProvider.stream")
-        yield  # pragma: no cover  (delete this unreachable `yield` when you implement)
+        if req.signal is not None and req.signal.is_set():
+            yield {"type": "error", "error": "aborted"}
+            return
+
+        url = f"{self.base_url}/chat/completions"
+        headers = {"content-type": "application/json"}
+        if self.api_key:
+            headers["authorization"] = f"Bearer {self.api_key}"
+        if self.app_name:
+            headers["X-OpenRouter-Title"] = self.app_name
+        if self.app_url:
+            headers["HTTP-Referer"] = self.app_url
+
+        try:
+            async with self.client.stream("POST", url, json=build_request_body(req), headers=headers) as response:
+                if response.status_code != 200:
+                    await response.aread()
+                    yield {"type": "error", "error": f"{response.status_code}: {response.text}"}
+                    return
+                async for event in events_from_openai_stream(parse_sse(response.aiter_bytes())):
+                    if req.signal is not None and req.signal.is_set():
+                        yield {"type": "error", "error": "aborted"}
+                        return
+                    yield event
+        except (httpx.HTTPError, OSError) as e:
+            yield {"type": "error", "error": str(e)}
