@@ -7,15 +7,15 @@ This file exists so a new session — human or agent — can resume without re-r
 ## Where things stand
 
 - **Repo:** `github.com/AarrushDhumale/haaarrrness` (private), branch `main`, clean tree.
-- **Latest commit:** `c339461` — *Implement tool execution and agent loop*.
-- **Template vs implementation:** the scaffold (all 102 stubs, 255 tests, wiring, docs) is complete. Implementation of the stubs has started: **52 of 255 tests pass**, 203 fail with `TODO(x.y)`.
+- **Latest commit:** `a71f32c` — *Implement system prompt, file tools, and REPL*.
+- **Template vs implementation:** the scaffold (all 102 stubs, 255 tests, wiring, docs) is complete. Implementation of the stubs has started: **85 of 255 tests pass**, 170 fail with `TODO(x.y)`. **All of stage 1 is implemented.**
 - **Answer key:** a complete private implementation lives outside this repo at `../haaarrr-answer-key` (255/255, `mypy` clean). It is a reference for unblocking, not for bulk copying, and it must never be pushed to this repo.
 
 ### Setup and commands
 
 ```bash
 cd /home/aarrush/personal/projects/haaarrr
-.venv/bin/pytest -q                    # 52 passed, 203 failed (current state)
+.venv/bin/pytest -q                    # 85 passed, 170 failed (current state)
 .venv/bin/pytest -k "1_3" -q           # one section at a time
 .venv/bin/mypy haaarrr tests           # strict; currently clean
 .venv/bin/python -m haaarrr --help     # works
@@ -39,8 +39,16 @@ cd /home/aarrush/personal/projects/haaarrr
 | 1.3b | `haaarrr/agent/loop.py` | `run_turn`: the agent loop — stream, append, run tools, batch results in one user message, usage accumulation, stop reasons, `max_iterations`, callbacks | 10 |
 | 2.5 | `haaarrr/agent/loop.py` | Abort handling inside `run_turn` (done early, because it lives there): pre-call and pre-tool checks, interrupted results for pending calls, `aborted` vs `error` | 3 |
 | 1.1b | `haaarrr/cli.py` | `main`: arg errors/help/exit codes, dotenv + config, key check, provider/registry/context, system prompt, permission-gate selection, headless vs REPL wiring | none (manual) |
+| 1.4b | `haaarrr/agent/system_prompt.py` | `build_system_prompt`: base prompt, `<env>` section (cwd, platform, date, tools), optional `<project_instructions>` | 4 |
+| 1.5a | `haaarrr/tools/paths.py` | `resolve_in_cwd`: resolved-path jail; rejects `..`, absolute escapes and prefix tricks like `/proj-evil` | 9 |
+| 1.5b | `haaarrr/tools/read_file.py` | `read_file`: numbered lines, offset/limit, continuation footer, records absolute path in `ctx.read_files` | 5 |
+| 1.5c | `haaarrr/tools/list_files.py` | `list_files`: glob, ignored dirs, cwd-relative sorted output, 500-file cap with footer | 4 |
+| 1.5d | `haaarrr/tools/bash.py` | `bash`: subprocess with cwd, stdout then stderr, non-zero exit reported not raised | 5 |
+| 2.3a | `haaarrr/tools/truncate.py` | `truncate_middle`: keep head and tail, cut the middle with a marker | 3 |
+| 2.3b | `haaarrr/tools/bash.py` | Timeout and abort: own process group, SIGKILL the group, partial-output handling, truncation | 3 |
+| 1.6 | `haaarrr/ui/repl.py` | `start_repl`: input loop, streaming text/thinking, tool start/end lines, `/clear`, `/exit`, slash commands, per-turn abort signal, usage footer | 0 (manual) |
 
-**52 passing** = 3 + 12 + 6 + 11 + 16 + 3 + 1 (the given `/help` dispatcher test `test_5_5`).
+**85 passing** = 1.1a 3 + 1.2 (12 + 6 + 11) + 1.3 (6 + 10) + 2.5 3 + given `test_5_5` 1 + 1.4b 4 + 1.5 (9 + 5 + 4 + 5) + 2.3 (3 + 3).
 
 ### Manual checks for 1.1b
 
@@ -57,6 +65,8 @@ python -m haaarrr -p "hi"       → "Set OPENROUTER_API_KEY ...", exit 1
 - **Stage-5 CLI flags are not parsed yet** (`--mode`, `--permissions`, `--max-cost`, `--workflow`, `--explain`). `tests/test_cli.py::test_5_cli_new_flags` and `test_5_cli_new_flag_errors` fail by design; implement them at stage 5.
 - **3.1/3.2 are untouched.** `to_openai_messages` currently skips thinking blocks and `build_request_body` has no `cache_control` or `reasoning`; the four `test_openrouter.py` 3.x tests stay red until those stages.
 - **2.5 was implemented early** inside `run_turn` because abort semantics cannot be bolted on cleanly later.
+- **2.3 was implemented early** (`truncate_middle`, bash timeout/abort) because 1.5d depends on both: bash output must be capped and a hung command must be killable.
+- **1.6 is written but not yet exercised.** It has no automated tests, and a real run needs `2.4d`/`2.4e` (permission checks + prompt, currently stubs) and an `OPENROUTER_API_KEY`. Verify by hand once stage 2 lands.
 
 ## Remaining
 
@@ -79,18 +89,19 @@ Stage test totals (scaffold), for planning:
 
 ### Next, in order
 
-1. **1.4b** — `build_system_prompt` in `agent/system_prompt.py`: base prompt, `<env>` section (cwd, platform, date, tool names), optional project instructions. Small, testable offline. `pytest -k "1_4"`.
-2. **1.5a** — `tools/paths.py::resolve_in_cwd`: path jail using resolved `Path`, not string prefixes.
-3. **1.5b** — `tools/read_file.py`: line numbers, caps, record reads in `ctx.read_files` (the write guard depends on this).
-4. **1.5c** — `tools/list_files.py`: recursive, sorted, ignores junk dirs, caps output.
-5. **1.5d** — `tools/bash.py`: run, capture stdout/stderr, non-zero exit reported not raised.
-6. **1.6** — `ui/repl.py::start_repl`: input loop, streaming callbacks, `/clear`, `/exit`, per-turn abort signal.
-7. Then stage 2 in roadmap order: `2.1a/b` write/edit guards, `2.2` ripgrep wrapper, `2.3a` truncation, `2.4a–e` permission rules + prompt.
-8. Stages 3–11 follow `docs/ROADMAP.md`. When stage 5 is reached, extend `parse_args` and replace the stage-1 `main` wiring with `app.build_stack`.
+Stage 1 is complete. Continue with stage 2:
+
+1. **2.1a** — `tools/write_file.py`: create parent dirs, refuse to overwrite a file that was not read first (uses `ctx.read_files`), update `ctx.read_files`, report bytes written.
+2. **2.1b** — `tools/edit_file.py`: exact-match replacement, uniqueness check, `replace_all`, read-before-edit guard, literal (non-regex) `new_string`.
+3. **2.2** — `tools/grep.py`: ripgrep wrapper (`rg --line-number --no-heading`), case-insensitive and glob options, `--` before patterns starting with `-`, invalid regex → `ToolError`.
+4. **2.4a–e** — `permissions.py` (`subject_of`, `match_pattern`, `evaluate`, `PermissionChecker.check`) and the REPL prompt in `ui/repl.py`: deny-wins precedence, read-only default allow, "always" rule append, headless asks denied.
+5. Then stage 3 (`3.1` caching, `3.2` reasoning, optional `3.3` Anthropic adapter) and stage 4 (sessions, compaction, `AGENTS.md` — this is also where `1.1b`'s `project_instructions=None` gets wired up).
+
+After stage 2, the agent is usable end to end: `python -m haaarrr` with a key can read, edit, run tests and fix failures.
 
 ### Dependencies worth remembering
 
-- `1.6` and the REPL only work once `1.3b`, `1.4b`, and the tools are in place.
+- `1.6` (REPL) is written but cannot be exercised until `2.4d` (permission check) and `2.4e` (permission prompt) are implemented, and a key is configured.
 - `2.4` (permissions) is required for a usable headless run: `main` installs `PermissionChecker()`, which currently raises until `2.4d` exists.
 - `4.3` is the missing half of `1.1b`'s system prompt; `4.1` is the missing half of session flags.
 - Stage 5 extends code written in stages 1–2 (`cli.py`, `permissions.py`, `modes.py`, `ui/*`), so keep those edits additive.
