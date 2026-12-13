@@ -4,7 +4,7 @@ A small coding agent for the terminal, built from scratch to learn how harnesses
 
 **3,400 lines of typed Python, 255 tests, no agent SDK.** Streaming loop, file and shell tools, a permission model, context compaction, local/API routing, dynamic workflows, subagents, and 11 built-in skills — every piece small enough to read end to end.
 
-> **Status: teaching template.** The tests, fixtures and wiring are complete; the 102 core functions raise `NotImplementedError("TODO(x.y)")` until you implement them, stage by stage. See [docs/ROADMAP.md](docs/ROADMAP.md). A TypeScript/Bun mirror of stages 1–4 lives in [`ts/`](ts/). A reference implementation is kept private so the exercises stay exercises.
+> **Status: teaching template.** The tests, fixtures and wiring are complete; the 102 core functions raise `NotImplementedError("TODO(x.y)")` until you implement them, stage by stage. See [docs/ROADMAP.md](docs/ROADMAP.md) for the order and [docs/PROGRESS.md](docs/PROGRESS.md) for what is currently implemented. A TypeScript/Bun mirror of stages 1–4 lives in [`ts/`](ts/). A reference implementation is kept private so the exercises stay exercises.
 
 ## Why this exists
 
