@@ -64,7 +64,17 @@ def format_tool_call(call: ToolUseBlock) -> str:
 # HINT: "y" -> "once", "a" -> "always", anything else -> "deny". Lowercase + strip first.
 # GOTCHA: EOFError (Ctrl-D) -> treat as "deny".
 async def ask_permission(call: ToolUseBlock) -> PromptAnswer:
-    raise NotImplementedError("TODO(2.4e): ask_permission")
+    print(format_tool_call(call))
+    try:
+        answer = await asyncio.to_thread(input, "Allow? [y]es / [a]lways / [n]o: ")
+    except EOFError:
+        return "deny"
+    choice = answer.strip().lower()
+    if choice in ("y", "yes"):
+        return "once"
+    if choice in ("a", "always"):
+        return "always"
+    return "deny"
 
 
 @dataclass

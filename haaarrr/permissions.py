@@ -15,6 +15,7 @@ COMPARE: opencode docs "Permissions"; Claude Code docs "settings -> permissions"
 from __future__ import annotations
 
 import os
+import re
 from collections.abc import Awaitable, Callable
 from typing import Literal, NotRequired, TypedDict
 
@@ -42,8 +43,21 @@ READ_ONLY_TOOLS = {"read_file", "list_files", "grep"}
 # TODO(2.4a): What should a rule pattern be matched against?
 # HINT: bash -> input["command"]; read_file/write_file/edit_file/list_files -> input["path"];
 #       grep -> input["pattern"]; anything else -> "". Coerce to str; missing -> "".
+SUBJECT_FIELDS: dict[str, str] = {
+    "bash": "command",
+    "read_file": "path",
+    "write_file": "path",
+    "edit_file": "path",
+    "list_files": "path",
+    "grep": "pattern",
+}
+
+
 def subject_of(call: ToolUseBlock) -> str:
-    raise NotImplementedError("TODO(2.4a): subject_of")
+    field = SUBJECT_FIELDS.get(call["name"])
+    if field is None:
+        return ""
+    return str(call["input"].get(field) or "")
 
 
 # TODO(2.4b): Glob match where `*` matches any run of characters (including none)
@@ -53,7 +67,8 @@ def subject_of(call: ToolUseBlock) -> str:
 #       (fnmatch is tempting but it also treats ? and [] as special. Not what we want.)
 # GOTCHA: "git *" should match "git status" but NOT "git": and that's fine.
 def match_pattern(pattern: str, subject: str) -> bool:
-    raise NotImplementedError("TODO(2.4b): match_pattern")
+    pieces = [re.escape(piece) for piece in pattern.split("*")]
+    return re.fullmatch(".*".join(pieces), subject, re.DOTALL) is not None
 
 
 # TODO(2.4c): Evaluate the rules for a call.
@@ -64,7 +79,23 @@ def match_pattern(pattern: str, subject: str) -> bool:
 # HINT: No matching rule -> default: READ_ONLY_TOOLS are "allow", everything else "ask".
 # TEST: pytest tests/test_permissions.py
 def evaluate(rules: list[PermissionRule], call: ToolUseBlock) -> Decision:
-    raise NotImplementedError("TODO(2.4c): evaluate")
+    subject = subject_of(call)
+    matches: list[Decision] = []
+    for rule in rules:
+        if rule["tool"] not in (call["name"], "*"):
+            continue
+        pattern = rule.get("pattern")
+        if pattern is not None and not match_pattern(pattern, subject):
+            continue
+        matches.append(rule["decision"])
+
+    if "deny" in matches:
+        return "deny"
+    if "allow" in matches:
+        return "allow"
+    if "ask" in matches:
+        return "ask"
+    return "allow" if call["name"] in READ_ONLY_TOOLS else "ask"
 
 
 class PermissionChecker:
@@ -87,7 +118,17 @@ class PermissionChecker:
     #          "deny"   -> False
     # HINT: With no prompt function (headless mode), "ask" -> False. Safer default.
     async def check(self, call: ToolUseBlock) -> bool:
-        raise NotImplementedError("TODO(2.4d): PermissionChecker.check")
+        decision = evaluate(self.rules, call)
+        if decision == "allow":
+            return True
+        if decision == "deny" or self.prompt is None:
+            return False
+
+        answer = await self.prompt(call)
+        if answer == "always":
+            self.rules.append({"tool": call["name"], "pattern": subject_of(call), "decision": "allow"})
+            return True
+        return answer == "once"
 
 
 class AllowAll:
