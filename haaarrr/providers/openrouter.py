@@ -31,6 +31,7 @@ LOOK: tests/fixtures/openrouter-*.sse: real-shaped streams. Read them before cod
 
 from __future__ import annotations
 
+import json
 from collections.abc import AsyncGenerator, AsyncIterable
 from typing import Any
 
@@ -48,7 +49,17 @@ OPENROUTER_BASE_URL = "https://openrouter.ai/api/v1"
 # TODO(1.2b): Convert our ToolSpecs to Chat Completions tool definitions:
 #   { "type": "function", "function": { "name", "description", "parameters": <input_schema> } }
 def to_openai_tools(tools: list[ToolSpec]) -> list[dict[str, Any]]:
-    raise NotImplementedError("TODO(1.2b): to_openai_tools")
+    return [
+        {
+            "type": "function",
+            "function": {
+                "name": spec.name,
+                "description": spec.description,
+                "parameters": spec.input_schema,
+            },
+        }
+        for spec in tools
+    ]
 
 
 # TODO(1.2b): Convert system + our messages to the Chat Completions `messages` list.
@@ -66,7 +77,48 @@ def to_openai_tools(tools: list[ToolSpec]) -> list[dict[str, Any]]:
 # GOTCHA: is_error has no equivalent here. Just send the content (our tools
 #         already write "Error: ..." into it).
 def to_openai_messages(system: str, messages: list[Message]) -> list[dict[str, Any]]:
-    raise NotImplementedError("TODO(1.2b): to_openai_messages")
+    out: list[dict[str, Any]] = [{"role": "system", "content": system}]
+
+    for message in messages:
+        blocks = message["content"]
+        texts = [b["text"] for b in blocks if b["type"] == "text"]
+        joined = "\n".join(texts)
+
+        if message["role"] == "user":
+            # Tool results first: they must follow the assistant message that asked.
+            for block in blocks:
+                if block["type"] == "tool_result":
+                    out.append(
+                        {
+                            "role": "tool",
+                            "tool_call_id": block["tool_use_id"],
+                            "content": block["content"],
+                        }
+                    )
+            if joined:
+                out.append({"role": "user", "content": joined})
+            continue
+
+        calls = [
+            {
+                "id": block["id"],
+                "type": "function",
+                "function": {
+                    "name": block["name"],
+                    "arguments": json.dumps(block["input"], separators=(",", ":")),
+                },
+            }
+            for block in blocks
+            if block["type"] == "tool_use"
+        ]
+        if not joined and not calls:
+            continue
+        entry: dict[str, Any] = {"role": "assistant", "content": joined or None}
+        if calls:
+            entry["tool_calls"] = calls
+        out.append(entry)
+
+    return out
 
 
 # TODO(1.2b): Build the JSON body for POST /chat/completions.
@@ -89,7 +141,15 @@ def to_openai_messages(system: str, messages: list[Message]) -> list[dict[str, A
 # TODO(3.2): Reasoning. If req.effort is set, add  "reasoning": {"effort": req.effort}.
 # TEST: pytest -k "3.2"
 def build_request_body(req: ProviderRequest) -> dict[str, Any]:
-    raise NotImplementedError("TODO(1.2b): build_request_body")
+    body: dict[str, Any] = {
+        "model": req.model,
+        "messages": to_openai_messages(req.system, req.messages),
+        "max_tokens": req.max_tokens,
+        "stream": True,
+    }
+    if req.tools:
+        body["tools"] = to_openai_tools(req.tools)
+    return body
 
 
 # ── 1.2c: response stream -> our StreamEvents ────────────────────────────────
