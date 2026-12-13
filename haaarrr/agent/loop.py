@@ -17,13 +17,14 @@ COMPARE (after yours works):
 from __future__ import annotations
 
 import asyncio
+import inspect
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
 from typing import Protocol
 
-from haaarrr.providers.provider import Provider, StreamEvent
+from haaarrr.providers.provider import Provider, ProviderRequest, StreamEvent
 from haaarrr.tools.tool import ToolContext, ToolRegistry
-from haaarrr.types import Message, StopReason, ToolResultBlock, ToolUseBlock, Usage
+from haaarrr.types import ContentBlock, Message, StopReason, ToolResultBlock, ToolUseBlock, Usage, tool_uses, user_text
 
 
 class PermissionGate(Protocol):
@@ -90,7 +91,32 @@ class TurnResult:
 #       {"type": "tool_result", "tool_use_id": call["id"], "content": content}
 # TEST: pytest -k "1.3a"
 async def execute_tool_call(call: ToolUseBlock, opts: AgentOptions) -> ToolResultBlock:
-    raise NotImplementedError("TODO(1.3a): execute_tool_call")
+    def failure(message: str) -> ToolResultBlock:
+        return {"type": "tool_result", "tool_use_id": call["id"], "content": message, "is_error": True}
+
+    tool = opts.tools.get(call["name"])
+    if tool is None:
+        available = ", ".join(opts.tools.names())
+        return failure(f"Unknown tool: {call['name']}. Available tools: {available}")
+
+    tool_input = call["input"]
+    if "_parse_error" in tool_input:
+        return failure(f"Invalid JSON in tool input: {tool_input['_parse_error']}")
+
+    required = tool.input_schema.get("required") or []
+    missing = [field for field in required if field not in tool_input]
+    if missing:
+        return failure(f"Missing required field: {missing[0]}")
+
+    if opts.permissions is not None and not await opts.permissions.check(call):
+        return failure("Permission denied by user.")
+
+    try:
+        content = await tool.execute(tool_input, opts.ctx)
+    except Exception as e:
+        return failure(str(e))
+
+    return {"type": "tool_result", "tool_use_id": call["id"], "content": content}
 
 
 # TODO(1.3b): Run one user turn to completion. MUTATES `history` (appends to it).
@@ -133,4 +159,96 @@ async def execute_tool_call(call: ToolUseBlock, opts: AgentOptions) -> ToolResul
 # LATER (2.x): run read-only tools concurrently with asyncio.gather; keep writers sequential.
 # TEST: pytest tests/test_loop.py
 async def run_turn(history: list[Message], user_input: str | Message, opts: AgentOptions) -> TurnResult:
-    raise NotImplementedError("TODO(1.3b): run_turn")
+    callbacks = opts.callbacks
+
+    async def notify(message: Message) -> None:
+        if callbacks is not None and callbacks.on_message is not None:
+            result = callbacks.on_message(message)
+            if inspect.isawaitable(result):
+                await result
+
+    def aborted() -> bool:
+        return opts.signal is not None and opts.signal.is_set()
+
+    message = user_text(user_input) if isinstance(user_input, str) else user_input
+    history.append(message)
+    await notify(message)
+
+    usage = Usage()
+    iterations = 0
+
+    for iteration in range(1, opts.max_iterations + 1):
+        if aborted():
+            return TurnResult("aborted", usage, iterations)
+
+        request = ProviderRequest(
+            model=opts.model,
+            system=opts.system,
+            messages=history,
+            tools=opts.tools.specs(),
+            max_tokens=opts.max_tokens,
+            effort=opts.effort,
+            signal=opts.signal,
+        )
+
+        reply: Message | None = None
+        stop: StopReason = "end_turn"
+        async for event in opts.provider.stream(request):
+            if callbacks is not None and callbacks.on_event is not None:
+                callbacks.on_event(event)
+            kind = event["type"]
+            if kind == "error":
+                return TurnResult("aborted" if aborted() else "error", usage, iterations, error=event["error"])
+            if kind == "message_done":
+                reply = event["message"]
+                stop = event["stop_reason"]
+                chunk_usage: Usage = event["usage"]
+                usage.input_tokens += chunk_usage.input_tokens
+                usage.output_tokens += chunk_usage.output_tokens
+                if chunk_usage.cache_read_tokens is not None:
+                    usage.cache_read_tokens = (usage.cache_read_tokens or 0) + chunk_usage.cache_read_tokens
+                if chunk_usage.cache_write_tokens is not None:
+                    usage.cache_write_tokens = (usage.cache_write_tokens or 0) + chunk_usage.cache_write_tokens
+                if chunk_usage.cost_usd is not None:
+                    usage.cost_usd = (usage.cost_usd or 0.0) + chunk_usage.cost_usd
+
+        iterations = iteration
+        if reply is None:
+            return TurnResult("error", usage, iterations, error="Provider stream ended without a message")
+
+        history.append(reply)
+        await notify(reply)
+
+        calls = tool_uses(reply)
+        if not calls:
+            return TurnResult(stop, usage, iterations)
+        if stop in ("refusal", "max_tokens"):
+            return TurnResult(stop, usage, iterations)
+
+        results: list[ContentBlock] = []
+        for index, call in enumerate(calls):
+            if aborted():
+                for pending in calls[index:]:
+                    results.append(
+                        {
+                            "type": "tool_result",
+                            "tool_use_id": pending["id"],
+                            "content": "Interrupted by user.",
+                            "is_error": True,
+                        }
+                    )
+                history.append({"role": "user", "content": results})
+                await notify(history[-1])
+                return TurnResult("aborted", usage, iterations)
+
+            if callbacks is not None and callbacks.on_tool_start is not None:
+                callbacks.on_tool_start(call)
+            result = await execute_tool_call(call, opts)
+            if callbacks is not None and callbacks.on_tool_end is not None:
+                callbacks.on_tool_end(call, result)
+            results.append(result)
+
+        history.append({"role": "user", "content": results})
+        await notify(history[-1])
+
+    return TurnResult("max_iterations", usage, iterations)
