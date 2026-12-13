@@ -11,11 +11,11 @@ import json
 from dataclasses import dataclass
 from typing import Any
 
-from haaarrr.agent.loop import AgentOptions
+from haaarrr.agent.loop import AgentOptions, LoopCallbacks, run_turn
 from haaarrr.permissions import PromptAnswer
 from haaarrr.session.store import SessionStore
-from haaarrr.types import Message, ToolUseBlock
-from haaarrr.ui.commands import SessionState
+from haaarrr.types import Message, ToolResultBlock, ToolUseBlock
+from haaarrr.ui.commands import SessionState, handle_slash
 
 
 class c:
@@ -105,4 +105,79 @@ class ReplOptions:
 # GOTCHA: An exception inside a turn must not kill the REPL: catch, print in red, continue.
 # TEST: by hand: `python -m haaarrr`, then "what files are in this project?"
 async def start_repl(opts: ReplOptions) -> None:
-    raise NotImplementedError("TODO(1.6): start_repl")
+    agent = opts.agent
+
+    def show_event(event: dict[str, Any]) -> None:
+        if event["type"] == "text_delta":
+            print(event["text"], end="", flush=True)
+        elif event["type"] == "thinking_delta":
+            print(c.dim(event["text"]), end="", flush=True)
+
+    def show_tool_start(call: ToolUseBlock) -> None:
+        print(c.cyan("· ") + format_tool_call(call))
+
+    def show_tool_end(call: ToolUseBlock, result: ToolResultBlock) -> None:
+        content = str(result.get("content", ""))
+        first = content.splitlines()[0] if content else ""
+        if len(first) > 100:
+            first = first[:100] + "…"
+        colour = c.red if result.get("is_error") else c.dim
+        print(colour("  " + first))
+
+    agent.callbacks = LoopCallbacks(
+        on_event=show_event,
+        on_tool_start=show_tool_start,
+        on_tool_end=show_tool_end,
+    )
+
+    while True:
+        try:
+            line = (await asyncio.to_thread(input, "> ")).strip()
+        except EOFError:
+            print()
+            break
+        if not line:
+            continue
+        if line in ("/exit", "/quit"):
+            break
+        if line == "/clear":
+            opts.history.clear()
+            print(c.dim("History cleared."))
+            continue
+        if opts.state is not None:
+            message = handle_slash(line, opts.state)
+            if message is not None:
+                print(message)
+                continue
+
+        signal = asyncio.Event()
+        agent.signal = signal
+        agent.ctx.signal = signal
+        turn = asyncio.create_task(run_turn(opts.history, line, agent))
+        try:
+            result = await turn
+        except KeyboardInterrupt:
+            signal.set()
+            print(c.dim("\n[interrupting…]"))
+            try:
+                result = await turn
+            except KeyboardInterrupt:
+                turn.cancel()
+                print(c.dim("[cancelled]"))
+                continue
+        except Exception as e:
+            print(c.red(f"error: {e}"))
+            continue
+        finally:
+            agent.signal = None
+            agent.ctx.signal = None
+
+        print()
+        if result.error:
+            print(c.red(f"error: {result.error}"))
+        footer = [f"{result.usage.input_tokens} in", f"{result.usage.output_tokens} out"]
+        if result.usage.cache_read_tokens:
+            footer.insert(1, f"{result.usage.cache_read_tokens} cached")
+        if result.usage.cost_usd is not None:
+            footer.append(f"${result.usage.cost_usd:.4f}")
+        print(c.dim(" · ".join(footer)))

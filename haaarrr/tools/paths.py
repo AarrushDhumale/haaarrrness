@@ -18,4 +18,8 @@ from haaarrr.tools.tool import ToolError
 # Returns the absolute path as a str.
 # TEST: pytest tests/tools/test_basics.py
 def resolve_in_cwd(cwd: str, p: str) -> str:
-    raise NotImplementedError("TODO(1.5a): resolve_in_cwd")
+    root = Path(cwd).resolve()
+    full = (root / p).resolve()
+    if full != root and root not in full.parents:
+        raise ToolError(f"Path is outside the project: {p}")
+    return str(full)

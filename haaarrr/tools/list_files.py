@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+from pathlib import Path
 from typing import Any
 
+from haaarrr.tools.paths import resolve_in_cwd
 from haaarrr.tools.tool import ToolContext
 
 LIST_LIMIT = 500
@@ -37,7 +39,32 @@ class ListFilesTool:
     #         for big repos, walk with os.walk and prune dirs in place instead.
     # TEST: pytest tests/tools/test_files.py -k list
     async def execute(self, input: dict[str, Any], ctx: ToolContext) -> str:
-        raise NotImplementedError("TODO(1.5c): list_files")
+        base = Path(resolve_in_cwd(ctx.cwd, str(input.get("path") or ".")))
+        pattern = str(input.get("pattern") or "**/*")
+        root = Path(ctx.cwd).resolve()
+
+        found: list[str] = []
+        for path in base.glob(pattern):
+            if not path.is_file():
+                continue
+            relative_to_base = path.relative_to(base)
+            if any(part in IGNORED_DIRS for part in relative_to_base.parts):
+                continue
+            try:
+                relative = path.relative_to(root)
+            except ValueError:
+                relative = path
+            found.append(relative.as_posix())
+
+        found.sort()
+        if not found:
+            return "No files found."
+
+        shown = found[:LIST_LIMIT]
+        out = "\n".join(shown)
+        if len(found) > LIST_LIMIT:
+            out += f"\n... ({len(found) - LIST_LIMIT} more files not shown)"
+        return out
 
 
 list_files_tool = ListFilesTool()

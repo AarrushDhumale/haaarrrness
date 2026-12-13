@@ -15,4 +15,11 @@ import math
 #     the command/context at the START. The boring bulk is in between.
 # TEST: pytest tests/tools/test_basics.py
 def truncate_middle(text: str, max_chars: int) -> str:
-    raise NotImplementedError("TODO(2.3a): truncate_middle")
+    if len(text) <= max_chars:
+        return text
+    head_len = max_chars // 2
+    tail_len = math.ceil(max_chars / 2)
+    head = text[:head_len]
+    tail = text[len(text) - tail_len :]
+    removed = len(text) - head_len - tail_len
+    return f"{head}\n\n... [{removed} characters truncated] ...\n\n{tail}"

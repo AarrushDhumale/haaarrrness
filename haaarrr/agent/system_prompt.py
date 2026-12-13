@@ -49,7 +49,25 @@ class PromptEnv:
 #         for EVERYTHING after it. A date is fine; datetime.now() is not.
 # TEST: pytest -k "1.4"
 def build_system_prompt(env: PromptEnv) -> str:
-    raise NotImplementedError("TODO(1.4b): build_system_prompt")
+    base = (env.base or BASE_PROMPT).strip()
+    lines = [
+        base,
+        "",
+        "<env>",
+        f"cwd: {env.cwd}",
+        f"platform: {env.platform}",
+        f"date: {env.date}",
+        f"tools: {', '.join(env.tool_names)}",
+        "</env>",
+    ]
+    prompt = "\n".join(lines)
+    if env.project_instructions:
+        prompt += (
+            "\n\n<project_instructions>\n"
+            + env.project_instructions.strip()
+            + "\n</project_instructions>"
+        )
+    return prompt
 
 
 INSTRUCTION_FILES = ["AGENTS.md", "CLAUDE.md"]
