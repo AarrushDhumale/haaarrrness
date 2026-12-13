@@ -7,15 +7,15 @@ This file exists so a new session — human or agent — can resume without re-r
 ## Where things stand
 
 - **Repo:** `github.com/AarrushDhumale/haaarrrness` (private), branch `main`, clean tree.
-- **Latest commit:** `a71f32c` — *Implement system prompt, file tools, and REPL*.
-- **Template vs implementation:** the scaffold (all 102 stubs, 255 tests, wiring, docs) is complete. Implementation of the stubs has started: **85 of 255 tests pass**, 170 fail with `TODO(x.y)`. **All of stage 1 is implemented.**
+- **Latest commit:** `99ca5ad` — *Implement write, edit, and grep tools*.
+- **Template vs implementation:** the scaffold (all 102 stubs, 255 tests, wiring, docs) is complete. Implementation of the stubs has started: **99 of 255 tests pass**, 156 fail with `TODO(x.y)`. **Stages 1 and the tool layer of stage 2 are implemented.**
 - **Answer key:** a complete private implementation lives outside this repo at `../haaarrr-answer-key` (255/255, `mypy` clean). It is a reference for unblocking, not for bulk copying, and it must never be pushed to this repo.
 
 ### Setup and commands
 
 ```bash
 cd /home/aarrush/personal/projects/haaarrr
-.venv/bin/pytest -q                    # 85 passed, 170 failed (current state)
+.venv/bin/pytest -q                    # 99 passed, 156 failed (current state)
 .venv/bin/pytest -k "1_3" -q           # one section at a time
 .venv/bin/mypy haaarrr tests           # strict; currently clean
 .venv/bin/python -m haaarrr --help     # works
@@ -47,8 +47,11 @@ cd /home/aarrush/personal/projects/haaarrr
 | 2.3a | `haaarrr/tools/truncate.py` | `truncate_middle`: keep head and tail, cut the middle with a marker | 3 |
 | 2.3b | `haaarrr/tools/bash.py` | Timeout and abort: own process group, SIGKILL the group, partial-output handling, truncation | 3 |
 | 1.6 | `haaarrr/ui/repl.py` | `start_repl`: input loop, streaming text/thinking, tool start/end lines, `/clear`, `/exit`, slash commands, per-turn abort signal, usage footer | 0 (manual) |
+| 2.1a | `haaarrr/tools/write_file.py` | `write_file`: parent dirs, read-before-overwrite guard, records the write, byte count | 4 |
+| 2.1b | `haaarrr/tools/edit_file.py` | `edit_file`: read-before-edit, unique exact match, `replace_all`, literal replacement, clear errors | 5 |
+| 2.2 | `haaarrr/tools/grep.py` | `grep`: ripgrep wrapper with `--`, `-i`, globs; no-match vs error exit codes; missing `rg` → `ToolError`; output cap | 5 |
 
-**85 passing** = 1.1a 3 + 1.2 (12 + 6 + 11) + 1.3 (6 + 10) + 2.5 3 + given `test_5_5` 1 + 1.4b 4 + 1.5 (9 + 5 + 4 + 5) + 2.3 (3 + 3).
+**99 passing** = 1.1a 3 + 1.2 (12 + 6 + 11) + 1.3 (6 + 10) + 2.5 3 + given `test_5_5` 1 + 1.4b 4 + 1.5 (9 + 5 + 4 + 5) + 2.3 (3 + 3) + 2.1 (4 + 5) + 2.2 5.
 
 ### Manual checks for 1.1b
 
@@ -89,15 +92,15 @@ Stage test totals (scaffold), for planning:
 
 ### Next, in order
 
-Stage 1 is complete. Continue with stage 2:
+Stage 1 is complete; the tool layer of stage 2 is done. Continue with the rest of stage 2:
 
-1. **2.1a** — `tools/write_file.py`: create parent dirs, refuse to overwrite a file that was not read first (uses `ctx.read_files`), update `ctx.read_files`, report bytes written.
-2. **2.1b** — `tools/edit_file.py`: exact-match replacement, uniqueness check, `replace_all`, read-before-edit guard, literal (non-regex) `new_string`.
-3. **2.2** — `tools/grep.py`: ripgrep wrapper (`rg --line-number --no-heading`), case-insensitive and glob options, `--` before patterns starting with `-`, invalid regex → `ToolError`.
-4. **2.4a–e** — `permissions.py` (`subject_of`, `match_pattern`, `evaluate`, `PermissionChecker.check`) and the REPL prompt in `ui/repl.py`: deny-wins precedence, read-only default allow, "always" rule append, headless asks denied.
-5. Then stage 3 (`3.1` caching, `3.2` reasoning, optional `3.3` Anthropic adapter) and stage 4 (sessions, compaction, `AGENTS.md` — this is also where `1.1b`'s `project_instructions=None` gets wired up).
-
-After stage 2, the agent is usable end to end: `python -m haaarrr` with a key can read, edit, run tests and fix failures.
+1. **2.4a** — `permissions.py::subject_of`: what a rule pattern matches (bash command, file path, grep pattern).
+2. **2.4b** — `match_pattern`: `*`-only glob, whole subject, literal everything else.
+3. **2.4c** — `evaluate`: rule precedence (deny wins), read-only default allow, everything else ask.
+4. **2.4d** — `PermissionChecker.check`: ask → prompt → once/always/deny; no prompt means deny (headless).
+5. **2.4e** — `ui/repl.py::ask_permission`: print the call, read `y/a/n` in a thread, EOF denies.
+6. Then verify by hand: `python -m haaarrr -p "..."` with a key, and the REPL. This is the stage 2 "done when": ask it to add a flag, update tests, run them, and fix failures.
+7. Then stage 3 (`3.1` caching, `3.2` reasoning, optional `3.3` Anthropic adapter) and stage 4 (sessions, compaction, `AGENTS.md` — where `1.1b`'s `project_instructions=None` gets wired up).
 
 ### Dependencies worth remembering
 
