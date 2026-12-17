@@ -1,0 +1,101 @@
+# Design decisions
+
+This document explains *why* haaarrr is built the way it is. Each section states the choice, the reasoning, the trade-off, and what to compare it against once you have it working. For the mechanics of each module, see [ARCHITECTURE.md](ARCHITECTURE.md).
+
+## 1. Raw HTTP and hand-parsed SSE, no SDK
+
+**Choice.** The provider uses `httpx` directly and parses Server-Sent Events by hand for OpenRouter's Chat Completions endpoint (with an optional native Anthropic adapter in stage 3.3).
+
+**Why.** The wire format is the thing worth learning:
+
+- streaming responses arrive as SSE events with a blank-line delimiter, comment keep-alives and multi-line `data:` fields
+- tool calls stream as fragments keyed by an index — the name arrives once, the arguments arrive as pieces of a JSON string
+- errors can appear as an HTTP status *or* as an error object in the middle of a 200 stream
+
+An SDK hides all of that behind an iterator. Doing it by hand makes the retry layer (10.3), the second adapter (3.3) and prompt caching (3.1) make sense rather than feel like boilerplate.
+
+**Trade-off.** More code than `pip install openai`, and provider quirks become your problem. In production you would use an SDK; the README says so explicitly.
+
+**Compare next.** Once stage 1 works, skim how `pi-mono/packages/ai` and `opencode` assemble streamed tool calls and see which edge cases they handle that yours doesn't.
+
+## 2. Exact-match edits, not patches or line ranges
+
+**Choice.** `edit_file` replaces one exact `old_string` with `new_string`. It must match uniquely unless `replace_all` is set, and the file must have been read first.
+
+**Why.**
+
+- Line numbers go stale the moment anything above them changes, and models are unreliable at emitting valid unified diffs.
+- Exact match fails loudly and gives the model an actionable error: "found 2 times; add more context or set `replace_all`". It learns from the message.
+- Requiring uniqueness forces enough surrounding context that the model cannot silently edit the wrong occurrence.
+- Replacement is literal `str.replace`, so `\1`, `$&` and backslashes in `new_string` have no special meaning.
+
+`write_file` has its own guard: it refuses to overwrite an existing file that is not in `ctx.read_files`, so the model has to look before it clobbers.
+
+**Trade-off.** More round trips than an `apply_patch`-style format, and a model that doesn't reproduce whitespace exactly will hit "not found" errors (mitigated by the hint in the error).
+
+**Compare next.** Aider's edit-format write-up compares whole-file, unified diff, search/replace and "architect" modes. opencode's edit tool tries several fuzzy-matching strategies; pi keeps the simple exact version.
+
+## 3. Autonomy is only safe when it is reversible
+
+**Choice.** Two layers decide what the agent may do without asking:
+
+1. **Rules and permission levels** decide *whether* a call runs.
+   - Rules are `{tool, pattern?, decision}` with deny > allow > ask precedence. A deny rule can never be overridden by an allow.
+   - Defaults are conservative: read-only tools (`read_file`, `list_files`, `grep`) allowed, everything else asks.
+   - Levels (stage 5) are `manual` (ask for everything non-read-only), `auto-safe` (auto-allow edits to files already read and commands classified safe) and `yolo`. Explicit deny rules still win even under `yolo`.
+   - Headless mode has no prompt function, so "ask" becomes "deny". If nobody can answer, the agent doesn't act.
+2. **Checkpoints** decide whether you can take it back. Files are snapshotted before `write_file`/`edit_file`, and `/undo` restores the last change or removes a newly created file. A failed write leaves no snapshot.
+
+**Why.** Handing an LLM a shell is only reasonable if mistakes are bounded and reversible. Auto-approval is justified by *reversibility*, not by trusting the model: a bad edit to a file you can restore is a different risk from an unreviewed `rm -rf`.
+
+**Trade-off.** Strict matching means legitimate commands may still prompt. That is the intended default; loosening it is an explicit choice (`/permissions auto-safe` or `--yolo`), and the deny list stays authoritative.
+
+**Compare next.** Claude Code's and opencode's permission docs, and the shell wording of "auto-safe" — what counts as read-only is a judgment call.
+
+## 4. Errors are data, never exceptions
+
+**Choice.** Two of the most important functions never raise to their caller:
+
+- `Provider.stream()` turns HTTP failures, network errors, mid-stream error events and aborts into `{"type": "error", "error": ...}` events. It emits no `message_done` after an error, so the loop never treats a half-finished message as complete.
+- `execute_tool_call()` always returns a `ToolResultBlock`. Unknown tools, bad JSON from the model, missing required fields, permission denials and tool exceptions all become `is_error: true` results with a readable message.
+
+**Why.** Models self-correct when they can read their own mistakes. "Invalid JSON in tool input: ..." lets the model fix its call next iteration; an uncaught exception would end the turn instead. The provider contract similarly keeps the loop simple: it never needs `try/except` around model calls.
+
+**Trade-off.** Bugs in tool code get reported to the model as text rather than crashing loudly. During development, read the `is_error` results closely — a real bug looks like a model problem.
+
+## 5. Truncate, then summarize
+
+**Choice.** Context growth is managed in layers:
+
+- Tool outputs are capped immediately: `truncate_middle` keeps the head and tail of long bash/grep output with a `... [N characters truncated] ...` marker.
+- Old tool results are shortened before they are re-sent, and repeated `read_file` of an unchanged file is deduped to a reference (stage 10.4).
+- Compaction runs when history approaches the window limit: older turns are truncated or summarized, and the replacement history is persisted in the session file. Stage 10 adds a mid-turn check so one long tool-heavy turn cannot overflow before the next turn starts.
+- Sessions are append-only JSONL so compaction is recorded as a new entry rather than rewriting history.
+
+**Why.** Context is the scarce resource: every iteration re-sends the whole conversation. Cutting the middle of a long command's output keeps the command at the start and the error at the end, which are the parts that matter. Summarizing old turns preserves intent while dropping bulk. And because compaction is recorded, resuming a session loads the compacted view.
+
+**Trade-off.** Summaries lose detail and can lose a fact that turns out to matter later. Truncation is cheap and deterministic, so it is preferred when it is enough.
+
+**Compare next.** Anthropic's "Effective context engineering" write-up, and later compare with OpenRouter's server-side context management.
+
+## 6. A typed provider boundary and one batch per tool turn
+
+**Choice.** Internally, messages are Anthropic-style content blocks (`text`, `thinking`, `tool_use`, `tool_result`) in plain dicts; provider adapters translate to and from each wire format. All results for one assistant message go back in a single user message, in call order.
+
+**Why.**
+
+- One internal format keeps the loop, tools, sessions and UI provider-agnostic. Swapping `base_url` to Ollama reuses the same adapter; adding Anthropic's native format is one more adapter rather than a second harness.
+- Keeping the conversation as JSON-serialisable dicts makes session persistence trivial and keeps tests readable.
+- The single-user-message rule matches what the model asked for: it issued several tool calls in one turn, and splitting the answers across messages teaches it to stop issuing parallel calls (and can violate the provider's expected structure).
+
+**Trade-off.** Every new provider feature (cache controls, reasoning details) needs translation work in both directions, and the two formats do not line up cleanly — tool results become separate messages, arguments are JSON strings, reasoning has to be sent back unchanged.
+
+## 7. Local first, escalate on failure
+
+**Choice.** Stage 7 splits work across two tiers: a local Ollama model (OpenAI-compatible, same adapter with a different `base_url`) for cheap steps — titles, summaries, compaction, classification, simple chat — and the remote API model for edits and debugging. `RoutedProvider` escalates local → remote when the local model errors, emits broken tool JSON, or hits repeated tool errors or max iterations. Usage and cost are recorded per tier.
+
+**Why.** Most steps in an agent session are not hard, and paying frontier-model prices for them is waste. Escalation makes a weaker local model safe to use: the failure mode is "this step falls back to remote", not "the task fails". Recording usage per tier makes the savings measurable instead of assumed.
+
+**Trade-off.** Two models mean two sets of quirks and a routing decision that can be wrong (a "cheap" step that fails and retries remote costs more than going remote directly). That is why the benchmark measures remote steps rather than assuming a win.
+
+**Compare next.** Ollama's OpenAI compatibility docs, and the benchmark numbers in [BENCHMARKS.md](BENCHMARKS.md).
