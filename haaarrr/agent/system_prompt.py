@@ -85,4 +85,25 @@ INSTRUCTION_FILES = ["AGENTS.md", "CLAUDE.md"]
 # GOTCHA: stop_at is INCLUSIVE: look in stop_at itself, but never above it.
 # TEST: pytest -k "4.3"
 def load_project_instructions(cwd: str, stop_at: str | None = None) -> str | None:
-    raise NotImplementedError("TODO(4.3): load_project_instructions")
+    current = Path(cwd).resolve()
+    stop = Path(stop_at).resolve() if stop_at is not None else None
+    found: list[Path] = []
+
+    while True:
+        for name in INSTRUCTION_FILES:
+            candidate = current / name
+            if candidate.is_file():
+                found.append(candidate)
+        if stop is not None and current == stop:
+            break
+        if current.parent == current:
+            break
+        current = current.parent
+
+    if not found:
+        return None
+    sections = []
+    for path in reversed(found):
+        body = path.read_text(encoding="utf-8").strip()
+        sections.append(f"# From {path}\n{body}")
+    return "\n\n".join(sections)

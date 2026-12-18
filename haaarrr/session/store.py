@@ -20,8 +20,12 @@ COMPARE: pi-mono packages/coding-agent: its session format supports BRANCHING
 
 from __future__ import annotations
 
+import json
+import uuid
 from dataclasses import dataclass
+from datetime import datetime, timezone
 from pathlib import Path
+from typing import Any, cast
 
 from haaarrr.types import Message
 
@@ -56,18 +60,40 @@ class SessionStore:
     #       with json.dumps(entry) + "\n" (json.dumps escapes newlines inside strings: one line per entry).
     #       Open the file with encoding="utf-8" and mode "a".
     def create(self, cwd: str, model: str) -> SessionMeta:
-        raise NotImplementedError("TODO(4.1a): SessionStore.create")
+        self.dir.mkdir(parents=True, exist_ok=True)
+        now = datetime.now(timezone.utc)
+        session_id = f"{now.strftime('%Y%m%dT%H%M%S')}-{uuid.uuid4().hex[:8]}"
+        meta = SessionMeta(id=session_id, created_at=now.isoformat(), cwd=cwd, model=model)
+        entry = {
+            "type": "meta",
+            "id": meta.id,
+            "createdAt": meta.created_at,
+            "cwd": meta.cwd,
+            "model": meta.model,
+        }
+        with open(self.path(session_id), "a", encoding="utf-8") as f:
+            f.write(json.dumps(entry) + "\n")
+        return meta
 
     # TODO(4.1b): Append one message entry:
     #   {"type": "message", "ts": <iso timestamp>, "message": message}
     # HINT: ensure_ascii=False keeps non-English text readable on disk; the file is UTF-8.
     def append(self, session_id: str, message: Message) -> None:
-        raise NotImplementedError("TODO(4.1b): SessionStore.append")
+        entry = {"type": "message", "ts": datetime.now(timezone.utc).isoformat(), "message": message}
+        with open(self.path(session_id), "a", encoding="utf-8") as f:
+            f.write(json.dumps(entry, ensure_ascii=False) + "\n")
 
     # TODO(4.1c): Record a compaction: store the new (shortened) history:
     #   {"type": "compaction", "ts": ..., "summary": summary, "messages": messages}
     def append_compaction(self, session_id: str, summary: str, messages: list[Message]) -> None:
-        raise NotImplementedError("TODO(4.1c): SessionStore.append_compaction")
+        entry = {
+            "type": "compaction",
+            "ts": datetime.now(timezone.utc).isoformat(),
+            "summary": summary,
+            "messages": messages,
+        }
+        with open(self.path(session_id), "a", encoding="utf-8") as f:
+            f.write(json.dumps(entry, ensure_ascii=False) + "\n")
 
     # TODO(4.1d): Rebuild the session.
     # HINT: Read the file, splitlines(), skip empty lines.
@@ -77,11 +103,61 @@ class SessionStore:
     #       "compaction" -> messages = list(entry["messages"]) (REPLACES everything before it).
     # HINT: No meta line -> raise ValueError("Invalid session file").
     def load(self, session_id: str) -> LoadedSession:
-        raise NotImplementedError("TODO(4.1d): SessionStore.load")
+        text = self.path(session_id).read_text(encoding="utf-8")
+        meta: SessionMeta | None = None
+        messages: list[Message] = []
+        for line in text.splitlines():
+            if not line.strip():
+                continue
+            try:
+                entry: Any = json.loads(line)
+            except json.JSONDecodeError:
+                continue
+            if not isinstance(entry, dict):
+                continue
+            kind = entry.get("type")
+            if kind == "meta":
+                meta = SessionMeta(
+                    id=str(entry.get("id") or ""),
+                    created_at=str(entry.get("createdAt") or ""),
+                    cwd=str(entry.get("cwd") or ""),
+                    model=str(entry.get("model") or ""),
+                )
+            elif kind == "message":
+                message = entry.get("message")
+                if isinstance(message, dict):
+                    messages.append(cast(Message, message))
+            elif kind == "compaction":
+                compacted = entry.get("messages")
+                if isinstance(compacted, list):
+                    messages = list(compacted)
+        if meta is None:
+            raise ValueError("Invalid session file")
+        return LoadedSession(meta=meta, messages=messages)
 
     # TODO(4.1e): List sessions, newest first.
     # HINT: Return [] if self.dir doesn't exist. Otherwise glob("*.jsonl"), read the
     #       FIRST line of each for the meta, sort by created_at descending.
     # TEST: pytest tests/test_session.py
     def list(self) -> list[SessionMeta]:
-        raise NotImplementedError("TODO(4.1e): SessionStore.list")
+        if not self.dir.exists():
+            return []
+        metas: list[SessionMeta] = []
+        for path in self.dir.glob("*.jsonl"):
+            try:
+                first = path.read_text(encoding="utf-8").splitlines()[0]
+                entry = json.loads(first)
+            except (OSError, IndexError, json.JSONDecodeError):
+                continue
+            if not isinstance(entry, dict) or entry.get("type") != "meta":
+                continue
+            metas.append(
+                SessionMeta(
+                    id=str(entry.get("id") or path.stem),
+                    created_at=str(entry.get("createdAt") or ""),
+                    cwd=str(entry.get("cwd") or ""),
+                    model=str(entry.get("model") or ""),
+                )
+            )
+        metas.sort(key=lambda m: m.created_at, reverse=True)
+        return metas

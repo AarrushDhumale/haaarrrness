@@ -13,11 +13,14 @@ import sys
 from dataclasses import dataclass
 from datetime import date
 
-from haaarrr.agent.loop import AgentOptions, PermissionGate, run_turn
-from haaarrr.agent.system_prompt import PromptEnv, build_system_prompt
+from haaarrr.agent.loop import AgentOptions, LoopCallbacks, PermissionGate, run_turn
+from haaarrr.agent.system_prompt import PromptEnv, build_system_prompt, load_project_instructions
 from haaarrr.config import load_config, load_dotenv
 from haaarrr.permissions import PermissionChecker, allow_all
+from haaarrr.providers.anthropic import AnthropicProvider
 from haaarrr.providers.openrouter import OpenRouterProvider
+from haaarrr.providers.provider import Provider
+from haaarrr.session.store import SessionStore
 from haaarrr.tools.index import default_registry
 from haaarrr.tools.tool import new_tool_context
 from haaarrr.types import Message, text_of
@@ -33,6 +36,7 @@ Options:
   -p, --print <prompt>   Run one prompt headlessly and print the result
       --json             With -p: print a JSON result instead of plain text
   -m, --model <id>       Model slug (default: from MODEL in .env)
+      --provider <name>  openrouter (default) or anthropic
   -c, --continue         Resume the most recent session
   -r, --resume <id>      Resume a specific session
       --yolo             Allow every tool call without asking (same as --permissions yolo)
@@ -50,6 +54,7 @@ class CliArgs:
     prompt: str | None = None
     json: bool = False
     model: str | None = None
+    provider: str | None = None
     resume: str | None = None
     continue_last: bool = False
     yolo: bool = False
@@ -82,7 +87,7 @@ def parse_args(argv: list[str]) -> CliArgs:
     while i < len(argv):
         arg = argv[i]
 
-        if arg in ("-p", "--print", "-m", "--model", "-r", "--resume"):
+        if arg in ("-p", "--print", "-m", "--model", "--provider", "-r", "--resume"):
             if i + 1 >= len(argv):
                 raise ValueError(f"Missing value for {arg}")
             value = argv[i + 1]
@@ -90,6 +95,10 @@ def parse_args(argv: list[str]) -> CliArgs:
                 args.prompt = value
             elif arg in ("-m", "--model"):
                 args.model = value
+            elif arg == "--provider":
+                if value not in ("openrouter", "anthropic"):
+                    raise ValueError(f"Invalid --provider: {value} (choose openrouter or anthropic)")
+                args.provider = value
             else:
                 args.resume = value
             i += 2
@@ -149,25 +158,36 @@ async def main(argv: list[str]) -> int:
 
     load_dotenv()
     cfg = load_config()
-    if not cfg.api_key:
-        print("Set OPENROUTER_API_KEY in .env (get one at openrouter.ai/keys)", file=sys.stderr)
-        return 1
+    provider_name = args.provider or "openrouter"
+    provider: Provider
+    if provider_name == "anthropic":
+        if not (cfg.anthropic.api_key or cfg.anthropic.auth_token):
+            print("Set ANTHROPIC_API_KEY or ANTHROPIC_AUTH_TOKEN in .env", file=sys.stderr)
+            return 1
+        provider = AnthropicProvider(
+            api_key=cfg.anthropic.api_key,
+            auth_token=cfg.anthropic.auth_token,
+            base_url=cfg.anthropic.base_url,
+        )
+    else:
+        if not cfg.api_key:
+            print("Set OPENROUTER_API_KEY in .env (get one at openrouter.ai/keys)", file=sys.stderr)
+            return 1
+        provider = OpenRouterProvider(
+            api_key=cfg.api_key, base_url=cfg.base_url, app_name=cfg.app_name, app_url=cfg.app_url
+        )
     model = args.model or cfg.model
 
     cwd = os.getcwd()
-    provider = OpenRouterProvider(
-        api_key=cfg.api_key, base_url=cfg.base_url, app_name=cfg.app_name, app_url=cfg.app_url
-    )
     registry = default_registry()
     ctx = new_tool_context(cwd)
-    # Project instructions (AGENTS.md) arrive in stage 4.3; pass None until then.
     system = build_system_prompt(
         PromptEnv(
             cwd=cwd,
             platform=sys.platform,
             date=date.today().isoformat(),
             tool_names=registry.names(),
-            project_instructions=None,
+            project_instructions=load_project_instructions(cwd),
         )
     )
 
@@ -179,6 +199,31 @@ async def main(argv: list[str]) -> int:
     else:
         permissions = PermissionChecker(prompt=ask_permission)
 
+    store = SessionStore(cfg.session_dir)
+    history: list[Message] = []
+    session_id: str
+    if args.resume is not None:
+        try:
+            loaded = store.load(args.resume)
+        except (OSError, ValueError) as e:
+            print(f"error: cannot resume session {args.resume}: {e}", file=sys.stderr)
+            return 1
+        history = loaded.messages
+        session_id = loaded.meta.id
+    elif args.continue_last:
+        sessions = store.list()
+        if sessions:
+            loaded = store.load(sessions[0].id)
+            history = loaded.messages
+            session_id = loaded.meta.id
+        else:
+            session_id = store.create(cwd, model).id
+    else:
+        session_id = store.create(cwd, model).id
+
+    async def persist(message: Message) -> None:
+        store.append(session_id, message)
+
     agent = AgentOptions(
         provider=provider,
         model=model,
@@ -188,8 +233,8 @@ async def main(argv: list[str]) -> int:
         max_tokens=cfg.max_tokens,
         effort=cfg.effort,
         permissions=permissions,
+        callbacks=LoopCallbacks(on_message=persist),
     )
-    history: list[Message] = []  # stage 4.1: load from a session for -c / -r
 
     if args.prompt is not None:
         result = await run_turn(history, args.prompt, agent)
@@ -214,5 +259,14 @@ async def main(argv: list[str]) -> int:
             print(text)
         return 0 if result.error is None else 1
 
-    await start_repl(ReplOptions(agent=agent, history=history, model=model))
+    await start_repl(
+        ReplOptions(
+            agent=agent,
+            history=history,
+            model=model,
+            store=store,
+            session_id=session_id,
+            context_window=cfg.context_window,
+        )
+    )
     return 0

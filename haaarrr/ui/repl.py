@@ -11,6 +11,7 @@ import json
 from dataclasses import dataclass
 from typing import Any
 
+from haaarrr.agent.compaction import CompactOptions, compact, should_compact
 from haaarrr.agent.loop import AgentOptions, LoopCallbacks, run_turn
 from haaarrr.permissions import PromptAnswer
 from haaarrr.session.store import SessionStore
@@ -134,11 +135,38 @@ async def start_repl(opts: ReplOptions) -> None:
         colour = c.red if result.get("is_error") else c.dim
         print(colour("  " + first))
 
+    previous_callbacks = agent.callbacks
     agent.callbacks = LoopCallbacks(
         on_event=show_event,
         on_tool_start=show_tool_start,
         on_tool_end=show_tool_end,
+        on_message=previous_callbacks.on_message if previous_callbacks is not None else None,
     )
+
+    async def run_compaction(force: bool) -> None:
+        if not force and not should_compact(opts.history, opts.context_window):
+            return
+        before = len(opts.history)
+        try:
+            result = await compact(
+                opts.history,
+                CompactOptions(
+                    provider=agent.provider,
+                    model=agent.model,
+                    tools=agent.tools.specs(),
+                ),
+            )
+        except Exception as e:
+            print(c.red(f"compaction error: {e}"))
+            return
+        if result is None:
+            if force:
+                print(c.dim("Nothing to compact."))
+            return
+        opts.history[:] = result.messages
+        if opts.store is not None and opts.session_id is not None:
+            opts.store.append_compaction(opts.session_id, result.summary, result.messages)
+        print(c.dim(f"Compacted {before} messages into {len(result.messages)}."))
 
     while True:
         try:
@@ -154,12 +182,16 @@ async def start_repl(opts: ReplOptions) -> None:
             opts.history.clear()
             print(c.dim("History cleared."))
             continue
+        if line == "/compact":
+            await run_compaction(force=True)
+            continue
         if opts.state is not None:
             message = handle_slash(line, opts.state)
             if message is not None:
                 print(message)
                 continue
 
+        await run_compaction(force=False)
         signal = asyncio.Event()
         agent.signal = signal
         agent.ctx.signal = signal

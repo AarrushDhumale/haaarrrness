@@ -111,11 +111,19 @@ def to_openai_messages(system: str, messages: list[Message]) -> list[dict[str, A
             for block in blocks
             if block["type"] == "tool_use"
         ]
-        if not joined and not calls:
+        reasoning_details: list[Any] = []
+        for block in blocks:
+            if block["type"] == "thinking":
+                details = block.get("details")
+                if details:
+                    reasoning_details.extend(details)
+        if not joined and not calls and not reasoning_details:
             continue
         entry: dict[str, Any] = {"role": "assistant", "content": joined or None}
         if calls:
             entry["tool_calls"] = calls
+        if reasoning_details:
+            entry["reasoning_details"] = reasoning_details
         out.append(entry)
 
     return out
@@ -149,6 +157,10 @@ def build_request_body(req: ProviderRequest) -> dict[str, Any]:
     }
     if req.tools:
         body["tools"] = to_openai_tools(req.tools)
+    if req.model.startswith("anthropic/"):
+        body["cache_control"] = {"type": "ephemeral"}
+    if req.effort:
+        body["reasoning"] = {"effort": req.effort}
     return body
 
 
@@ -216,6 +228,8 @@ def build_request_body(req: ProviderRequest) -> dict[str, Any]:
 # TEST: pytest tests/test_openrouter.py
 async def events_from_openai_stream(events: AsyncIterable[SSEEvent]) -> AsyncGenerator[StreamEvent, None]:
     text_parts: list[str] = []
+    thinking_parts: list[str] = []
+    reasoning_details: list[Any] = []
     tool_buffers: dict[int, dict[str, Any]] = {}
     tool_order: list[int] = []
     finish: str | None = None
@@ -263,6 +277,24 @@ async def events_from_openai_stream(events: AsyncIterable[SSEEvent]) -> AsyncGen
             text_parts.append(content)
             yield {"type": "text_delta", "text": content}
 
+        reasoning = delta.get("reasoning")
+        detail_items = delta.get("reasoning_details")
+        if isinstance(reasoning, str) and reasoning:
+            thinking_parts.append(reasoning)
+            yield {"type": "thinking_delta", "text": reasoning}
+        elif isinstance(detail_items, list):
+            for item in detail_items:
+                if not isinstance(item, dict):
+                    continue
+                piece = item.get("text")
+                if not isinstance(piece, str) or not piece:
+                    piece = item.get("summary")
+                if isinstance(piece, str) and piece:
+                    thinking_parts.append(piece)
+                    yield {"type": "thinking_delta", "text": piece}
+        if isinstance(detail_items, list):
+            reasoning_details.extend(detail_items)
+
         for call in delta.get("tool_calls") or []:
             index = int(call.get("index") or 0)
             function = call.get("function") or {}
@@ -284,6 +316,11 @@ async def events_from_openai_stream(events: AsyncIterable[SSEEvent]) -> AsyncGen
             finish = choice["finish_reason"]
 
     blocks: list[dict[str, Any]] = []
+    if thinking_parts or reasoning_details:
+        thinking_block: dict[str, Any] = {"type": "thinking", "thinking": "".join(thinking_parts)}
+        if reasoning_details:
+            thinking_block["details"] = reasoning_details
+        blocks.append(thinking_block)
     joined = "".join(text_parts)
     if joined:
         blocks.append({"type": "text", "text": joined})
