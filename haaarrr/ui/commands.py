@@ -33,19 +33,34 @@ class SessionState:
 # HINT: No argument -> "Mode: code (available: code, chat)". Valid -> set state.mode and return "Mode set to chat".
 #       Anything else -> "Unknown mode 'x'. Choose: code, chat" and leave the state alone.
 def cmd_mode(arg: str, state: SessionState) -> str:
-    raise NotImplementedError("TODO(5.1d): cmd_mode")
+    choice = arg.strip()
+    if not choice:
+        return f"Mode: {state.mode} (available: {', '.join(MODES)})"
+    if choice not in MODES:
+        return f"Unknown mode '{choice}'. Choose: {', '.join(MODES)}"
+    state.mode = choice
+    return f"Mode set to {choice}"
 
 
 # TODO(5.3c): /permissions [manual|auto-safe|yolo]
 # HINT: Same shape as cmd_mode. Setting "yolo" should ALSO say "Warning: every tool call will run without asking."
 def cmd_permissions(arg: str, state: SessionState) -> str:
-    raise NotImplementedError("TODO(5.3c): cmd_permissions")
+    choice = arg.strip()
+    if not choice:
+        return f"Permissions: {state.level} (available: {', '.join(LEVELS)})"
+    if choice not in LEVELS:
+        return f"Unknown permissions level '{choice}'. Choose: {', '.join(LEVELS)}"
+    state.level = choice
+    if choice == "yolo":
+        return "Permissions set to yolo. Warning: every tool call will run without asking."
+    return f"Permissions set to {choice}"
 
 
 # TODO(5.4d): /undo
 # HINT: state.checkpoints.undo() returns a description or None. None -> "Nothing to undo."
 def cmd_undo(arg: str, state: SessionState) -> str:
-    raise NotImplementedError("TODO(5.4d): cmd_undo")
+    description = state.checkpoints.undo()
+    return description if description is not None else "Nothing to undo."
 
 
 # TODO(8.3): /workflow [name|auto]

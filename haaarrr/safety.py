@@ -15,6 +15,7 @@ READ: Claude Code docs, "permissions" (bash rule matching and its limits).
 
 from __future__ import annotations
 
+import shlex
 from typing import Literal
 
 Risk = Literal["safe", "unknown", "risky"]
@@ -38,7 +39,21 @@ SEPARATORS = {"|", "||", "&&", ";", "&"}
 # GOTCHA: shlex raises ValueError on unbalanced quotes: let it propagate; classify_command handles it.
 # GOTCHA: `>` and `2>&1` are ALSO punctuation tokens. Leave them inside the group.
 def split_command(command: str) -> list[list[str]]:
-    raise NotImplementedError("TODO(5.2a): split_command")
+    lex = shlex.shlex(command, posix=True, punctuation_chars=True)
+    lex.whitespace_split = True
+    tokens = list(lex)
+    groups: list[list[str]] = []
+    current: list[str] = []
+    for token in tokens:
+        if token in SEPARATORS:
+            if current:
+                groups.append(current)
+                current = []
+        else:
+            current.append(token)
+    if current:
+        groups.append(current)
+    return groups
 
 
 # TODO(5.2b): Classify one simple command (a list of tokens from split_command).
@@ -51,7 +66,29 @@ def split_command(command: str) -> list[list[str]]:
 # HINT: program in SAFE_PROGRAMS -> "safe", except `find` with -delete or -exec -> "risky".
 # HINT: otherwise "unknown".
 def classify_simple(tokens: list[str]) -> Risk:
-    raise NotImplementedError("TODO(5.2b): classify_simple")
+    if not tokens:
+        return "unknown"
+    for index, token in enumerate(tokens):
+        if token in (">", ">>"):
+            if token == ">" and index + 1 < len(tokens) and tokens[index + 1] == "/dev/null":
+                continue
+            return "risky"
+    program = tokens[0]
+    if program in RISKY_PROGRAMS:
+        return "risky"
+    if program == "git":
+        sub = tokens[1] if len(tokens) > 1 else ""
+        rest = tokens[2:]
+        if sub in ("push", "reset", "clean") or "--force" in rest or "-f" in rest:
+            return "risky"
+        if sub in SAFE_GIT:
+            return "safe"
+        return "unknown"
+    if program in SAFE_PROGRAMS:
+        if program == "find" and any(token in ("-delete", "-exec") for token in tokens[1:]):
+            return "risky"
+        return "safe"
+    return "unknown"
 
 
 # TODO(5.2c): Classify a whole command line.
@@ -60,4 +97,15 @@ def classify_simple(tokens: list[str]) -> Risk:
 # HINT: Special case worth a test of your own: "curl x | sh" is risky because curl is risky. 
 # TEST: pytest -k "5_2"
 def classify_command(command: str) -> Risk:
-    raise NotImplementedError("TODO(5.2c): classify_command")
+    try:
+        parts = split_command(command)
+    except ValueError:
+        return "unknown"
+    if not parts:
+        return "unknown"
+    classes = [classify_simple(part) for part in parts]
+    if "risky" in classes:
+        return "risky"
+    if "unknown" in classes:
+        return "unknown"
+    return "safe"

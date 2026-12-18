@@ -30,7 +30,7 @@ When explaining something technical, define terms before using them and prefer o
 # HINT: "chat" -> CHAT_PROMPT, anything else -> BASE_PROMPT.
 # HINT: build_system_prompt (1.4b) takes it through PromptEnv(base=...).
 def mode_prompt(mode: Mode) -> str:
-    raise NotImplementedError("TODO(5.1a): mode_prompt")
+    return CHAT_PROMPT if mode == "chat" else BASE_PROMPT
 
 
 # TODO(5.1b): Narrow the tool set for a mode.
@@ -38,4 +38,11 @@ def mode_prompt(mode: Mode) -> str:
 #       tools whose `read_only` attribute is True. Never mutate the input registry.
 # HINT: Iterate registry.names() and registry.get(name).
 def tools_for_mode(mode: Mode, registry: ToolRegistry) -> ToolRegistry:
-    raise NotImplementedError("TODO(5.1b): tools_for_mode")
+    if mode != "chat":
+        return registry
+    filtered = ToolRegistry()
+    for name in registry.names():
+        tool = registry.get(name)
+        if tool is not None and getattr(tool, "read_only", False):
+            filtered.register(tool)
+    return filtered

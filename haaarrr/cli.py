@@ -15,15 +15,19 @@ from datetime import date
 
 from haaarrr.agent.loop import AgentOptions, LoopCallbacks, PermissionGate, run_turn
 from haaarrr.agent.system_prompt import PromptEnv, build_system_prompt, load_project_instructions
+from haaarrr.app import LiveGate
+from haaarrr.checkpoints import CheckpointedTool
 from haaarrr.config import load_config, load_dotenv
-from haaarrr.permissions import PermissionChecker, allow_all
+from haaarrr.modes import Mode, mode_prompt, tools_for_mode
+from haaarrr.permissions import LeveledChecker, PermissionLevel
 from haaarrr.providers.anthropic import AnthropicProvider
 from haaarrr.providers.openrouter import OpenRouterProvider
 from haaarrr.providers.provider import Provider
 from haaarrr.session.store import SessionStore
 from haaarrr.tools.index import default_registry
-from haaarrr.tools.tool import new_tool_context
+from haaarrr.tools.tool import ToolRegistry, new_tool_context
 from haaarrr.types import Message, text_of
+from haaarrr.ui.commands import SessionState
 from haaarrr.ui.repl import ReplOptions, ask_permission, start_repl
 
 HELP = """haaarrr: a tiny coding agent
@@ -87,7 +91,10 @@ def parse_args(argv: list[str]) -> CliArgs:
     while i < len(argv):
         arg = argv[i]
 
-        if arg in ("-p", "--print", "-m", "--model", "--provider", "-r", "--resume"):
+        if arg in (
+            "-p", "--print", "-m", "--model", "--provider", "-r", "--resume",
+            "--mode", "--permissions", "--max-cost", "--workflow",
+        ):
             if i + 1 >= len(argv):
                 raise ValueError(f"Missing value for {arg}")
             value = argv[i + 1]
@@ -99,6 +106,21 @@ def parse_args(argv: list[str]) -> CliArgs:
                 if value not in ("openrouter", "anthropic"):
                     raise ValueError(f"Invalid --provider: {value} (choose openrouter or anthropic)")
                 args.provider = value
+            elif arg == "--mode":
+                if value not in ("code", "chat"):
+                    raise ValueError(f"Invalid --mode: {value} (choose code or chat)")
+                args.mode = value
+            elif arg == "--permissions":
+                if value not in ("manual", "auto-safe", "yolo"):
+                    raise ValueError(f"Invalid --permissions: {value} (choose manual, auto-safe or yolo)")
+                args.permissions = value
+            elif arg == "--max-cost":
+                try:
+                    args.max_cost = float(value)
+                except ValueError:
+                    raise ValueError(f"Invalid --max-cost: {value}") from None
+            elif arg == "--workflow":
+                args.workflow = value
             else:
                 args.resume = value
             i += 2
@@ -110,6 +132,9 @@ def parse_args(argv: list[str]) -> CliArgs:
             i += 1
         elif arg == "--yolo":
             args.yolo = True
+            i += 1
+        elif arg == "--explain":
+            args.explain = True
             i += 1
         elif arg in ("-h", "--help"):
             args.help = True
@@ -179,8 +204,27 @@ async def main(argv: list[str]) -> int:
     model = args.model or cfg.model
 
     cwd = os.getcwd()
-    registry = default_registry()
     ctx = new_tool_context(cwd)
+    mode: Mode = "chat" if args.mode == "chat" else "code"
+    level: PermissionLevel = "manual"
+    if args.permissions == "auto-safe":
+        level = "auto-safe"
+    elif args.permissions == "yolo":
+        level = "yolo"
+    if args.yolo:
+        level = "yolo"
+    state = SessionState(mode=mode, level=level)
+
+    base_registry = default_registry()
+    full_registry = ToolRegistry()
+    for name in base_registry.names():
+        tool = base_registry.get(name)
+        assert tool is not None
+        if name in ("write_file", "edit_file"):
+            full_registry.register(CheckpointedTool(tool, state.checkpoints))
+        else:
+            full_registry.register(tool)
+    registry = tools_for_mode(state.mode, full_registry)
     system = build_system_prompt(
         PromptEnv(
             cwd=cwd,
@@ -188,16 +232,16 @@ async def main(argv: list[str]) -> int:
             date=date.today().isoformat(),
             tool_names=registry.names(),
             project_instructions=load_project_instructions(cwd),
+            base=mode_prompt(state.mode),
         )
     )
 
-    if args.yolo:
-        permissions: PermissionGate | None = allow_all
-    elif args.prompt is not None:
-        # Headless: nobody is there to answer, so asks are denied.
-        permissions = PermissionChecker()
-    else:
-        permissions = PermissionChecker(prompt=ask_permission)
+    checker = LeveledChecker(
+        state.level,
+        ctx,
+        prompt=None if args.prompt is not None else ask_permission,
+    )
+    permissions: PermissionGate = LiveGate(checker, state)
 
     store = SessionStore(cfg.session_dir)
     history: list[Message] = []
@@ -267,6 +311,7 @@ async def main(argv: list[str]) -> int:
             store=store,
             session_id=session_id,
             context_window=cfg.context_window,
+            state=state,
         )
     )
     return 0

@@ -166,7 +166,30 @@ LEVELS: tuple[PermissionLevel, ...] = ("manual", "auto-safe", "yolo")
 #       "Inside" means full == cwd or full starts with cwd + os.sep. ctx.read_files holds ABSOLUTE paths.
 # GOTCHA: "../outside.txt" normalises to a path outside the project: "ask".
 def level_decision(level: PermissionLevel, call: ToolUseBlock, ctx: ToolContext) -> Decision:
-    raise NotImplementedError("TODO(5.3a): level_decision")
+    if level == "yolo":
+        return "allow"
+    name = call["name"]
+    if name in READ_ONLY_TOOLS:
+        return "allow"
+    if level == "manual":
+        return "ask"
+    if name == "bash":
+        return "allow" if classify_command(subject_of(call)) == "safe" else "ask"
+    if name in ("edit_file", "write_file"):
+        path = call["input"].get("path")
+        if not path:
+            return "ask"
+        cwd = os.path.normpath(ctx.cwd)
+        full = os.path.normpath(os.path.join(cwd, str(path)))
+        inside = full == cwd or full.startswith(cwd + os.sep)
+        if not inside:
+            return "ask"
+        if name == "edit_file":
+            return "allow" if full in ctx.read_files else "ask"
+        if os.path.exists(full) and full not in ctx.read_files:
+            return "ask"
+        return "allow"
+    return "ask"
 
 
 class LeveledChecker:
@@ -190,4 +213,15 @@ class LeveledChecker:
     #       3. Otherwise ask like PermissionChecker.check does (2.4d): no prompt -> False;
     #          "once" -> True; "always" -> append an allow rule for this subject, True; "deny" -> False.
     async def check(self, call: ToolUseBlock) -> bool:
-        raise NotImplementedError("TODO(5.3b): LeveledChecker.check")
+        decision = evaluate(self.rules, call)
+        if decision == "deny":
+            return False
+        if level_decision(self.level, call, self.ctx) == "allow" or decision == "allow":
+            return True
+        if self.prompt is None:
+            return False
+        answer = await self.prompt(call)
+        if answer == "always":
+            self.rules.append({"tool": call["name"], "pattern": subject_of(call), "decision": "allow"})
+            return True
+        return answer == "once"

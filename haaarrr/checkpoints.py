@@ -10,7 +10,7 @@ from __future__ import annotations
 
 import os
 from dataclasses import dataclass
-from typing import Any
+from typing import Any, cast
 
 from haaarrr.tools.paths import resolve_in_cwd
 from haaarrr.tools.tool import ToolContext
@@ -31,7 +31,12 @@ class CheckpointStore:
     # HINT: if os.path.isfile(path): read the BYTES (open(path, "rb")); else content=None.
     # HINT: push a Snapshot onto self.stack.
     def snapshot(self, path: str) -> None:
-        raise NotImplementedError("TODO(5.4a): CheckpointStore.snapshot")
+        if os.path.isfile(path):
+            with open(path, "rb") as f:
+                content: bytes | None = f.read()
+        else:
+            content = None
+        self.stack.append(Snapshot(path=path, content=content))
 
     # TODO(5.4b): Undo the most recent change.
     # HINT: Empty stack -> return None. Otherwise pop a Snapshot.
@@ -40,7 +45,17 @@ class CheckpointStore:
     # HINT: Return a one-line description for the user, e.g. "Restored a.py" / "Removed new file a.py".
     # GOTCHA: if the file to delete is already gone, don't crash.
     def undo(self) -> str | None:
-        raise NotImplementedError("TODO(5.4b): CheckpointStore.undo")
+        if not self.stack:
+            return None
+        snap = self.stack.pop()
+        name = os.path.basename(snap.path)
+        if snap.content is None:
+            if os.path.exists(snap.path):
+                os.remove(snap.path)
+            return f"Removed new file {name}"
+        with open(snap.path, "wb") as f:
+            f.write(snap.content)
+        return f"Restored {name}"
 
 
 class CheckpointedTool:
@@ -62,4 +77,14 @@ class CheckpointedTool:
     #       just delegate without snapshotting.
     # GOTCHA: if the inner tool then FAILS (raises), the snapshot is useless: pop it back off self.store.stack.
     async def execute(self, input: dict[str, Any], ctx: ToolContext) -> str:
-        raise NotImplementedError("TODO(5.4c): CheckpointedTool.execute")
+        raw_path = input.get("path")
+        if not raw_path:
+            return cast(str, await self.inner.execute(input, ctx))
+        path = resolve_in_cwd(ctx.cwd, str(raw_path))
+        self.store.snapshot(path)
+        try:
+            return cast(str, await self.inner.execute(input, ctx))
+        except Exception:
+            if self.store.stack and self.store.stack[-1].path == path:
+                self.store.stack.pop()
+            raise
