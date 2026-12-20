@@ -39,6 +39,7 @@ from haaarrr.sandbox import SANDBOX_MODES, SandboxConfig
 from haaarrr.session.store import SessionStore
 from haaarrr.tools.index import default_registry
 from haaarrr.tools.tool import ToolRegistry, new_tool_context
+from haaarrr.trace import TraceEvent, Tracer, tracing_callbacks
 from haaarrr.types import Message, ToolResultBlock, ToolUseBlock, text_of
 from haaarrr.ui.commands import SessionState
 from haaarrr.ui.repl import ReplOptions, ask_permission, start_repl
@@ -388,6 +389,22 @@ async def main(argv: list[str]) -> int:
         callback_event = on_event if trajectory_path else None
         callback_tool_start = on_tool_start if trajectory_path else None
         callback_tool_end = on_tool_end if trajectory_path else None
+        callbacks = LoopCallbacks(
+            on_event=callback_event,
+            on_tool_start=callback_tool_start,
+            on_tool_end=callback_tool_end,
+            on_message=persist,
+        )
+        tracer = Tracer()
+        if args.explain:
+            def print_trace(event: TraceEvent) -> None:
+                indent = "  " * event.depth
+                print(f"{indent}[{event.kind}] {event.message}", file=sys.stderr)
+
+            tracer.subscribe(print_trace)
+            callbacks = tracing_callbacks(tracer, callbacks)
+            if trajectory_path:
+                tracer.subscribe(lambda event: log_trajectory({"type": "trace", "event": event.__dict__}))
         agent = AgentOptions(
             provider=provider,
             model=model,
@@ -397,12 +414,7 @@ async def main(argv: list[str]) -> int:
             max_tokens=cfg.max_tokens,
             effort=cfg.effort,
             permissions=permissions,
-            callbacks=LoopCallbacks(
-                on_event=callback_event,
-                on_tool_start=callback_tool_start,
-                on_tool_end=callback_tool_end,
-                on_message=persist,
-            ),
+            callbacks=callbacks,
             hooks=hooks,
         )
 

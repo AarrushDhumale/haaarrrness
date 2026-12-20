@@ -44,21 +44,38 @@ class Tracer:
     # HINT: build TraceEvent(kind, message, depth=self.depth, data=data), append to self.events,
     #       call every subscriber with it, return the event.
     def emit(self, kind: TraceKind, message: str, **data: Any) -> TraceEvent:
-        raise NotImplementedError("TODO(6.3a): Tracer.emit")
+        event = TraceEvent(kind=kind, message=message, depth=self.depth, data=dict(data))
+        self.events.append(event)
+        for subscriber in self.subscribers:
+            subscriber(event)
+        return event
 
-    # TODO(6.3b): A tracer for a subagent.
-    # HINT: Make Tracer(self.depth + 1) and SHARE the same list objects:
-    #       child.events = self.events; child.subscribers = self.subscribers.
-    #       (Assigning the lists, not copying them, is the whole point.)
     def child(self) -> "Tracer":
-        raise NotImplementedError("TODO(6.3b): Tracer.child")
+        child = Tracer(depth=self.depth + 1)
+        child.events = self.events
+        child.subscribers = self.subscribers
+        return child
 
 
-# TODO(6.3c): Loop callbacks that feed the tracer.
-# HINT: on_tool_start(call) -> tracer.emit("tool", describe_tool_call(call), tool=call["name"])
-#       on_tool_end(call, result) -> tracer.emit("result", summarize_result(call, result),
-#                                                tool=call["name"], is_error=bool(result.get("is_error")))
-# HINT: Return LoopCallbacks(on_tool_start=..., on_tool_end=...). Pass `base` through if given:
-#       chain it (call base's callback too) so the REPL's own callbacks keep working.
 def tracing_callbacks(tracer: Tracer, base: LoopCallbacks | None = None) -> LoopCallbacks:
-    raise NotImplementedError("TODO(6.3c): tracing_callbacks")
+    def on_tool_start(call: ToolUseBlock) -> None:
+        if base is not None and base.on_tool_start is not None:
+            base.on_tool_start(call)
+        tracer.emit("tool", describe_tool_call(call), tool=call["name"])
+
+    def on_tool_end(call: ToolUseBlock, result: ToolResultBlock) -> None:
+        if base is not None and base.on_tool_end is not None:
+            base.on_tool_end(call, result)
+        tracer.emit(
+            "result",
+            summarize_result(call, result),
+            tool=call["name"],
+            is_error=bool(result.get("is_error")),
+        )
+
+    return LoopCallbacks(
+        on_event=base.on_event if base is not None else None,
+        on_tool_start=on_tool_start,
+        on_tool_end=on_tool_end,
+        on_message=base.on_message if base is not None else None,
+    )

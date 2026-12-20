@@ -25,7 +25,21 @@ from haaarrr.agents.tree import AgentTree
 #       Return the lines. No steps -> [].
 # TEST: pytest -k "6_4a"
 def flow_lines(steps: list[str], active: int | None = None, width: int = 80) -> list[str]:
-    raise NotImplementedError("TODO(6.4a): flow_lines")
+    if not steps:
+        return []
+    boxes = [
+        f"[ ● {step} ]" if active is not None and index == active else f"[ {step} ]"
+        for index, step in enumerate(steps)
+    ]
+    line = " ──▶ ".join(boxes)
+    if len(line) <= width:
+        return [line]
+    lines: list[str] = []
+    for index, box in enumerate(boxes):
+        if index > 0:
+            lines.extend(["  │", "  ▼"])
+        lines.append(box)
+    return lines
 
 
 # TODO(6.4b): Convert an AgentTree into a rich Tree.
@@ -35,8 +49,31 @@ def flow_lines(steps: list[str], active: int | None = None, width: int = 80) -> 
 # GOTCHA: wrap labels in rich.text.Text(label). A plain str is parsed as markup, and "[lead, remote]" looks like a style tag.
 # HINT: If tree has several roots, return a Tree("agents") holding them; with one root return that root's Tree.
 #       No nodes -> Tree("no agents yet").
+def _node_label(node: object) -> str:
+    return (
+        f"{getattr(node, 'name')} [{getattr(node, 'role')}, {getattr(node, 'tier')}] "
+        f"{getattr(node, 'status')} ${getattr(node, 'cost_usd'):.4f}"
+    )
+
+
 def agent_tree(tree: AgentTree) -> Tree:
-    raise NotImplementedError("TODO(6.4b): agent_tree")
+    if not tree.nodes:
+        return Tree(Text("no agents yet"))
+
+    def build(node_id: int) -> Tree:
+        node = tree.get(node_id)
+        branch: Tree = Tree(Text(_node_label(node)))
+        for child in tree.children_of(node_id):
+            branch.add(build(child.id))
+        return branch
+
+    roots = tree.roots()
+    if len(roots) == 1:
+        return build(roots[0].id)
+    top: Tree = Tree(Text("agents"))
+    for root in roots:
+        top.add(build(root.id))
+    return top
 
 
 def render_workflow(name: str, steps: list[str], active: int | None = None, width: int = 80) -> RenderableType:

@@ -26,7 +26,9 @@ class AgentTree:
     # TODO(9.3a): Register an agent and return its id.
     # HINT: id = len(self.nodes) + 1 (ids start at 1 and never get reused). Append and return it.
     def add(self, name: str, role: str, tier: str, parent_id: int | None = None) -> int:
-        raise NotImplementedError("TODO(9.3a): AgentTree.add")
+        node_id = len(self.nodes) + 1
+        self.nodes.append(AgentNode(id=node_id, parent_id=parent_id, name=name, role=role, tier=tier))
+        return node_id
 
     def get(self, node_id: int) -> AgentNode:
         for n in self.nodes:
@@ -43,4 +45,7 @@ class AgentTree:
     # TODO(9.3b): Total spend of a node INCLUDING all descendants (or the whole tree when node_id is None).
     # HINT: recursion: own cost_usd + sum over children_of. None -> sum over roots().
     def total_cost(self, node_id: int | None = None) -> float:
-        raise NotImplementedError("TODO(9.3b): AgentTree.total_cost")
+        if node_id is None:
+            return sum(self.total_cost(root.id) for root in self.roots())
+        node = self.get(node_id)
+        return node.cost_usd + sum(self.total_cost(child.id) for child in self.children_of(node_id))
