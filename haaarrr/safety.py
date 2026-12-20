@@ -73,19 +73,31 @@ def classify_simple(tokens: list[str]) -> Risk:
             if token == ">" and index + 1 < len(tokens) and tokens[index + 1] == "/dev/null":
                 continue
             return "risky"
+        if token in (">&", "&>", ">|", "<>"):
+            # `2>&1` / `>&1` are file-descriptor plumbing, not writes to a path.
+            if token == ">&" and index + 1 < len(tokens) and tokens[index + 1] in ("1", "2"):
+                continue
+            return "risky"
+    # Command substitution and backgrounding hide commands from a shallow token scan.
+    if any("$(" in token or "`" in token for token in tokens):
+        return "unknown"
     program = tokens[0]
     if program in RISKY_PROGRAMS:
         return "risky"
     if program == "git":
         sub = tokens[1] if len(tokens) > 1 else ""
         rest = tokens[2:]
-        if sub in ("push", "reset", "clean") or "--force" in rest or "-f" in rest:
+        if sub in ("push", "reset", "clean", "rebase", "filter-branch") or "--force" in rest or "-f" in rest:
+            return "risky"
+        if sub == "branch" and any(flag in ("-D", "-d", "--delete") for flag in rest):
             return "risky"
         if sub in SAFE_GIT:
             return "safe"
         return "unknown"
     if program in SAFE_PROGRAMS:
-        if program == "find" and any(token in ("-delete", "-exec") for token in tokens[1:]):
+        if program == "find" and any(
+            token in ("-delete", "-exec", "-execdir", "-ok", "-okdir") for token in tokens[1:]
+        ):
             return "risky"
         return "safe"
     return "unknown"
@@ -103,6 +115,15 @@ def classify_command(command: str) -> Risk:
         return "unknown"
     if not parts:
         return "unknown"
+    # A trailing or standalone background operator can detach destructive work.
+    if "&" in command:
+        try:
+            lex = shlex.shlex(command, posix=True, punctuation_chars=True)
+            lex.whitespace_split = True
+            if "&" in list(lex):
+                return "risky"
+        except ValueError:
+            return "unknown"
     classes = [classify_simple(part) for part in parts]
     if "risky" in classes:
         return "risky"

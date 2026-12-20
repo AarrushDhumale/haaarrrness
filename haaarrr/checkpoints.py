@@ -12,6 +12,7 @@ import os
 from dataclasses import dataclass
 from typing import Any, cast
 
+from haaarrr.git_checkpoints import GitCheckpoint, GitCheckpointManager
 from haaarrr.tools.paths import resolve_in_cwd
 from haaarrr.tools.tool import ToolContext
 
@@ -24,8 +25,15 @@ class Snapshot:
 
 
 class CheckpointStore:
-    def __init__(self) -> None:
+    def __init__(self, git: GitCheckpointManager | None = None) -> None:
         self.stack: list[Snapshot] = []
+        self.git = git
+
+    def snapshot_all(self, label: str = "haaarrr checkpoint") -> GitCheckpoint | None:
+        """Create a durable whole-tree git checkpoint if git backing is enabled."""
+        if self.git is None:
+            return None
+        return self.git.checkpoint(label)
 
     # TODO(5.4a): Remember a file's current state.
     # HINT: if os.path.isfile(path): read the BYTES (open(path, "rb")); else content=None.
@@ -46,6 +54,8 @@ class CheckpointStore:
     # GOTCHA: if the file to delete is already gone, don't crash.
     def undo(self) -> str | None:
         if not self.stack:
+            if self.git is not None:
+                return self.git.undo()
             return None
         snap = self.stack.pop()
         name = os.path.basename(snap.path)

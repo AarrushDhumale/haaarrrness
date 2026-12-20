@@ -13,7 +13,8 @@ import os
 import signal
 from typing import Any
 
-from haaarrr.tools.tool import ToolContext
+from haaarrr.sandbox import SandboxUnavailableError, build_sandbox_command
+from haaarrr.tools.tool import ToolContext, ToolError
 from haaarrr.tools.truncate import truncate_middle
 
 DEFAULT_TIMEOUT_MS = 120_000
@@ -59,11 +60,13 @@ class BashTool:
     async def execute(self, input: dict[str, Any], ctx: ToolContext) -> str:
         command = str(input["command"])
         timeout_ms = int(input.get("timeout_ms") or DEFAULT_TIMEOUT_MS)
+        try:
+            argv = build_sandbox_command(command, ctx.cwd, ctx.sandbox)
+        except SandboxUnavailableError as e:
+            raise ToolError(str(e)) from None
 
         proc = await asyncio.create_subprocess_exec(
-            "bash",
-            "-c",
-            command,
+            *argv,
             cwd=ctx.cwd,
             stdout=asyncio.subprocess.PIPE,
             stderr=asyncio.subprocess.PIPE,

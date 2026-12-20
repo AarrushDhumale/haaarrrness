@@ -42,6 +42,7 @@ class SessionMeta:
 class LoadedSession:
     meta: SessionMeta
     messages: list[Message]
+    last_summary: str | None = None
 
 
 class SessionStore:
@@ -106,6 +107,7 @@ class SessionStore:
         text = self.path(session_id).read_text(encoding="utf-8")
         meta: SessionMeta | None = None
         messages: list[Message] = []
+        last_summary: str | None = None
         for line in text.splitlines():
             if not line.strip():
                 continue
@@ -131,9 +133,12 @@ class SessionStore:
                 compacted = entry.get("messages")
                 if isinstance(compacted, list):
                     messages = list(compacted)
+                summary = entry.get("summary")
+                if isinstance(summary, str) and summary:
+                    last_summary = summary
         if meta is None:
             raise ValueError("Invalid session file")
-        return LoadedSession(meta=meta, messages=messages)
+        return LoadedSession(meta=meta, messages=messages, last_summary=last_summary)
 
     # TODO(4.1e): List sessions, newest first.
     # HINT: Return [] if self.dir doesn't exist. Otherwise glob("*.jsonl"), read the

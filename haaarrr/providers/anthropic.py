@@ -98,6 +98,17 @@ def to_anthropic_messages(messages: list[Message]) -> list[dict[str, Any]]:
                 if is_error is not None:
                     result["is_error"] = is_error
                 content.append(result)
+            elif block["type"] == "image":
+                content.append(
+                    {
+                        "type": "image",
+                        "source": {
+                            "type": "base64",
+                            "media_type": block["media_type"],
+                            "data": block["data"],
+                        },
+                    }
+                )
         if content:
             out.append({"role": message["role"], "content": content})
     return out

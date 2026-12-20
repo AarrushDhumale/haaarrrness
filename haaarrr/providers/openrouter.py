@@ -95,7 +95,24 @@ def to_openai_messages(system: str, messages: list[Message]) -> list[dict[str, A
                             "content": block["content"],
                         }
                     )
-            if joined:
+            has_images = any(block["type"] == "image" for block in blocks)
+            if has_images:
+                parts: list[dict[str, Any]] = []
+                for block in blocks:
+                    if block["type"] == "text":
+                        parts.append({"type": "text", "text": block["text"]})
+                    elif block["type"] == "image":
+                        parts.append(
+                            {
+                                "type": "image_url",
+                                "image_url": {
+                                    "url": f"data:{block['media_type']};base64,{block['data']}"
+                                },
+                            }
+                        )
+                if parts:
+                    out.append({"role": "user", "content": parts})
+            elif joined:
                 out.append({"role": "user", "content": joined})
             continue
 
@@ -117,6 +134,7 @@ def to_openai_messages(system: str, messages: list[Message]) -> list[dict[str, A
                 details = block.get("details")
                 if details:
                     reasoning_details.extend(details)
+        # Image blocks in user messages are handled above.
         if not joined and not calls and not reasoning_details:
             continue
         entry: dict[str, Any] = {"role": "assistant", "content": joined or None}

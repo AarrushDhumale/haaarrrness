@@ -1,6 +1,6 @@
 # Architecture
 
-This is the deep-dive companion to the README. It describes how haaarrr is put together: the request pipeline, the contracts between layers, the module map, and the design of each stage. Stages 1 and 2 are implemented; stages 3–11 are scaffolded with typed stubs, hints and tests, and their design is described here as it will be built. For what is currently green, see [PROGRESS.md](PROGRESS.md).
+This is the deep-dive companion to the README. It describes how haaarrr is put together: the request pipeline, the contracts between layers, the module map, and the design of each stage. Stages 1–5 are implemented, along with the high-priority extension set (sandboxing, git checkpoints/worktrees, hooks, MCP, evals/trajectories, repo map/symbol search, multimodal attachments); stages 6–11 are scaffolded with typed stubs, hints and tests. For what is currently green, see [PROGRESS.md](PROGRESS.md).
 
 ## Mental model
 
@@ -255,6 +255,14 @@ Six patterns sit on top of `complete()`/`run_turn`, each with a static step grap
 | `haaarrr/ui/commands.py` | slash commands and session state | 5.1d, 5.3c, 5.4d, 8.3, 11.1e |
 | `haaarrr/ui/flow.py` | Rich workflow diagram and agent tree | 6.4 |
 | `haaarrr/app.py` | assembles stages 5–11 into one stack | given |
+| `haaarrr/sandbox.py` | optional bwrap/Docker/Podman wrapper for bash | extension |
+| `haaarrr/git_checkpoints.py` | durable git checkpoint commits and worktrees | extension |
+| `haaarrr/hooks.py` | lifecycle hook scripts around tools/permissions/sessions/compaction | extension |
+| `haaarrr/mcp.py` | stdio MCP JSON-RPC client and tool adapter | extension |
+| `haaarrr/evals.py` | isolated task runner, results summary, trajectory output | extension |
+| `haaarrr/repo_map.py` | lightweight symbol index + repo_map/search_symbols tools | extension |
+| `haaarrr/attachments.py` | image and document extraction/attachment blocks | extension |
+| `haaarrr/jsonc.py` | JSON-with-comments stripping for config files | extension |
 | `scripts/benchmark.py` | benchmark scenarios | given |
 | `tests/` | one file per area, named by TODO id, plus fixtures | given |
 | `ts/` | TypeScript/Bun mirror of stages 1–4 | template |

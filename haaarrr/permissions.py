@@ -14,11 +14,15 @@ COMPARE: opencode docs "Permissions"; Claude Code docs "settings -> permissions"
 
 from __future__ import annotations
 
+import json
 import os
 import re
 from collections.abc import Awaitable, Callable
-from typing import Literal, NotRequired, TypedDict
+from pathlib import Path
+from typing import Any, Literal, NotRequired, TypedDict
 
+from haaarrr.hooks import HookManager
+from haaarrr.jsonc import strip_json_comments as _strip_json_comments
 from haaarrr.safety import classify_command
 from haaarrr.tools.tool import ToolContext
 from haaarrr.types import ToolUseBlock
@@ -78,14 +82,25 @@ def match_pattern(pattern: str, subject: str) -> bool:
 #       (Deny-wins is the safe choice: an allow rule can never punch a hole in a deny.)
 # HINT: No matching rule -> default: READ_ONLY_TOOLS are "allow", everything else "ask".
 # TEST: pytest tests/test_permissions.py
-def evaluate(rules: list[PermissionRule], call: ToolUseBlock) -> Decision:
+def _rule_matches(rule: PermissionRule, call: ToolUseBlock, subject: str) -> bool:
+    if rule["tool"] not in (call["name"], "*"):
+        return False
+    pattern = rule.get("pattern")
+    return pattern is None or match_pattern(pattern, subject)
+
+
+def evaluate(
+    rules: list[PermissionRule],
+    call: ToolUseBlock,
+    policies: list[PermissionRule] | None = None,
+) -> Decision:
     subject = subject_of(call)
+    for policy in policies or []:
+        if policy.get("decision") == "deny" and _rule_matches(policy, call, subject):
+            return "deny"
     matches: list[Decision] = []
     for rule in rules:
-        if rule["tool"] not in (call["name"], "*"):
-            continue
-        pattern = rule.get("pattern")
-        if pattern is not None and not match_pattern(pattern, subject):
+        if not _rule_matches(rule, call, subject):
             continue
         matches.append(rule["decision"])
 
@@ -98,6 +113,72 @@ def evaluate(rules: list[PermissionRule], call: ToolUseBlock) -> Decision:
     return "allow" if call["name"] in READ_ONLY_TOOLS else "ask"
 
 
+def _validate_rules(raw: Any, label: str) -> list[PermissionRule]:
+    if raw is None:
+        return []
+    if not isinstance(raw, list):
+        raise ValueError(f"{label} must be a list")
+    rules: list[PermissionRule] = []
+    for item in raw:
+        if not isinstance(item, dict):
+            raise ValueError(f"{label} entries must be objects")
+        tool = item.get("tool")
+        decision = item.get("decision")
+        pattern = item.get("pattern")
+        if not isinstance(tool, str) or not tool:
+            raise ValueError(f"{label}: rule needs a non-empty 'tool'")
+        if decision not in ("allow", "ask", "deny"):
+            raise ValueError(f"{label}: invalid decision {decision!r}")
+        if pattern is not None and not isinstance(pattern, str):
+            raise ValueError(f"{label}: 'pattern' must be a string")
+        rule: PermissionRule = {"tool": tool, "decision": decision}
+        if pattern is not None:
+            rule["pattern"] = pattern
+        rules.append(rule)
+    return rules
+
+
+def load_permission_config(path: str | Path) -> tuple[list[PermissionRule], list[PermissionRule]]:
+    """Load {'rules': [...], 'policies': [...]} from a JSON/JSONC file. Missing file -> empty lists."""
+    p = Path(path)
+    if not p.is_file():
+        return [], []
+    data = json.loads(_strip_json_comments(p.read_text(encoding="utf-8")))
+    if not isinstance(data, dict):
+        raise ValueError("permission config must be a JSON object")
+    return _validate_rules(data.get("rules"), "rules"), _validate_rules(data.get("policies"), "policies")
+
+
+class ApprovalStore:
+    """Durable project-scoped saved approvals (the 'always' answer)."""
+
+    def __init__(self, path: str | Path) -> None:
+        self.path = Path(path)
+
+    def load(self) -> list[PermissionRule]:
+        if not self.path.is_file():
+            return []
+        try:
+            data = json.loads(self.path.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError):
+            return []
+        raw = data.get("rules") if isinstance(data, dict) else data
+        try:
+            return _validate_rules(raw, "approvals")
+        except ValueError:
+            return []
+
+    def save(self, rules: list[PermissionRule]) -> None:
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        self.path.write_text(json.dumps({"rules": rules}, indent=2) + "\n", encoding="utf-8")
+
+    def add(self, rule: PermissionRule) -> None:
+        rules = self.load()
+        if rule not in rules:
+            rules.append(rule)
+            self.save(rules)
+
+
 class PermissionChecker:
     """The gate the loop calls. (Implements loop.PermissionGate.)"""
 
@@ -105,28 +186,43 @@ class PermissionChecker:
         self,
         rules: list[PermissionRule] | None = None,
         prompt: Callable[[ToolUseBlock], Awaitable[PromptAnswer]] | None = None,
+        *,
+        policies: list[PermissionRule] | None = None,
+        approvals: ApprovalStore | None = None,
+        hooks: HookManager | None = None,
     ) -> None:
         self.rules: list[PermissionRule] = rules if rules is not None else []
         self.prompt = prompt
+        self.policies: list[PermissionRule] = policies if policies is not None else []
+        self.approvals = approvals
+        self.hooks = hooks
 
-    # TODO(2.4d): Decide.
-    # HINT: evaluate -> "allow" -> True, "deny" -> False,
-    #       "ask" -> answer = await self.prompt(call):
-    #          "once"   -> True
-    #          "always" -> append {"tool": call["name"], "pattern": subject_of(call), "decision": "allow"}
-    #                      to self.rules, then True
-    #          "deny"   -> False
-    # HINT: With no prompt function (headless mode), "ask" -> False. Safer default.
     async def check(self, call: ToolUseBlock) -> bool:
-        decision = evaluate(self.rules, call)
+        decision = evaluate(self.rules, call, self.policies)
         if decision == "allow":
             return True
-        if decision == "deny" or self.prompt is None:
+        if decision == "deny":
+            return False
+        if self.hooks is not None:
+            hook = await self.hooks.run(
+                "PermissionRequest",
+                {"tool": call["name"], "input": call["input"], "subject": subject_of(call)},
+                match=call["name"],
+                cwd=os.getcwd(),
+            )
+            if hook.blocked or hook.decision == "deny":
+                return False
+            if hook.decision == "allow":
+                return True
+        if self.prompt is None:
             return False
 
         answer = await self.prompt(call)
         if answer == "always":
-            self.rules.append({"tool": call["name"], "pattern": subject_of(call), "decision": "allow"})
+            rule: PermissionRule = {"tool": call["name"], "pattern": subject_of(call), "decision": "allow"}
+            self.rules.append(rule)
+            if self.approvals is not None:
+                self.approvals.add(rule)
             return True
         return answer == "once"
 
@@ -201,27 +297,43 @@ class LeveledChecker:
         ctx: ToolContext,
         rules: list[PermissionRule] | None = None,
         prompt: Callable[[ToolUseBlock], Awaitable[PromptAnswer]] | None = None,
+        *,
+        policies: list[PermissionRule] | None = None,
+        approvals: ApprovalStore | None = None,
+        hooks: HookManager | None = None,
     ) -> None:
         self.level: PermissionLevel = level
         self.ctx = ctx
         self.rules: list[PermissionRule] = rules if rules is not None else []
         self.prompt = prompt
+        self.policies: list[PermissionRule] = policies if policies is not None else []
+        self.approvals = approvals
+        self.hooks = hooks
 
-    # TODO(5.3b): Decide.
-    # HINT: 1. evaluate(self.rules, call) == "deny" -> False. A deny rule beats every level, even yolo.
-    #       2. level_decision(...) == "allow" or evaluate(...) == "allow" -> True.
-    #       3. Otherwise ask like PermissionChecker.check does (2.4d): no prompt -> False;
-    #          "once" -> True; "always" -> append an allow rule for this subject, True; "deny" -> False.
     async def check(self, call: ToolUseBlock) -> bool:
-        decision = evaluate(self.rules, call)
+        decision = evaluate(self.rules, call, self.policies)
         if decision == "deny":
             return False
         if level_decision(self.level, call, self.ctx) == "allow" or decision == "allow":
             return True
+        if self.hooks is not None:
+            hook = await self.hooks.run(
+                "PermissionRequest",
+                {"tool": call["name"], "input": call["input"], "subject": subject_of(call)},
+                match=call["name"],
+                cwd=self.ctx.cwd,
+            )
+            if hook.blocked or hook.decision == "deny":
+                return False
+            if hook.decision == "allow":
+                return True
         if self.prompt is None:
             return False
         answer = await self.prompt(call)
         if answer == "always":
-            self.rules.append({"tool": call["name"], "pattern": subject_of(call), "decision": "allow"})
+            rule: PermissionRule = {"tool": call["name"], "pattern": subject_of(call), "decision": "allow"}
+            self.rules.append(rule)
+            if self.approvals is not None:
+                self.approvals.add(rule)
             return True
         return answer == "once"

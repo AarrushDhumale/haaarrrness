@@ -22,6 +22,7 @@ from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
 from typing import Protocol
 
+from haaarrr.hooks import HookManager
 from haaarrr.providers.provider import Provider, ProviderRequest, StreamEvent
 from haaarrr.tools.tool import ToolContext, ToolRegistry
 from haaarrr.types import ContentBlock, Message, StopReason, ToolResultBlock, ToolUseBlock, Usage, tool_uses, user_text
@@ -60,6 +61,7 @@ class AgentOptions:
     # Set this event to abort the turn (Ctrl-C).
     signal: asyncio.Event | None = None
     callbacks: LoopCallbacks | None = None
+    hooks: HookManager | None = None
 
 
 @dataclass
@@ -111,10 +113,36 @@ async def execute_tool_call(call: ToolUseBlock, opts: AgentOptions) -> ToolResul
     if opts.permissions is not None and not await opts.permissions.check(call):
         return failure("Permission denied by user.")
 
+    effective_input = tool_input
+    if opts.hooks is not None:
+        pre = await opts.hooks.run(
+            "PreToolUse",
+            {"tool": call["name"], "input": tool_input},
+            match=call["name"],
+            cwd=opts.ctx.cwd,
+        )
+        if pre.blocked or pre.decision == "deny":
+            return failure(f"Hook blocked tool call: {pre.reason or 'denied'}")
+        if pre.updated_input is not None:
+            effective_input = pre.updated_input
+            required_after = [field for field in required if field not in effective_input]
+            if required_after:
+                return failure(f"Missing required field: {required_after[0]}")
+
     try:
-        content = await tool.execute(tool_input, opts.ctx)
+        content = await tool.execute(effective_input, opts.ctx)
     except Exception as e:
         return failure(str(e))
+
+    if opts.hooks is not None:
+        post = await opts.hooks.run(
+            "PostToolUse",
+            {"tool": call["name"], "input": effective_input, "result": content, "is_error": False},
+            match=call["name"],
+            cwd=opts.ctx.cwd,
+        )
+        if post.blocked or post.decision == "deny":
+            return failure(f"PostToolUse hook blocked result: {post.reason or 'denied'}")
 
     return {"type": "tool_result", "tool_use_id": call["id"], "content": content}
 

@@ -27,6 +27,8 @@ class SessionState:
     skills: dict[str, Skill] = field(default_factory=dict)
     # Set by /skill: the REPL prepends this skill's body to the next user message.
     pending_skill: str | None = None
+    # Paths added by /attach or --attach; attached to the next user message.
+    pending_attachments: list[str] = field(default_factory=list)
 
 
 # TODO(5.1d): /mode [code|chat]
@@ -78,12 +80,31 @@ def cmd_skill(arg: str, state: SessionState) -> str:
     raise NotImplementedError("TODO(11.1e): cmd_skill")
 
 
+def cmd_attach(arg: str, state: SessionState) -> str:
+    path = arg.strip()
+    if not path:
+        if not state.pending_attachments:
+            return "No pending attachments. Usage: /attach <path>"
+        return "Pending attachments:\n" + "\n".join(state.pending_attachments)
+    state.pending_attachments.append(path)
+    return f"Attached {path} to your next message."
+
+
+def cmd_detach(arg: str, state: SessionState) -> str:
+    if not state.pending_attachments:
+        return "No pending attachments."
+    state.pending_attachments.clear()
+    return "Cleared pending attachments."
+
+
 COMMANDS: dict[str, Callable[[str, SessionState], str]] = {
     "mode": cmd_mode,
     "permissions": cmd_permissions,
     "undo": cmd_undo,
     "workflow": cmd_workflow,
     "skill": cmd_skill,
+    "attach": cmd_attach,
+    "detach": cmd_detach,
 }
 
 

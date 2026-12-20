@@ -4,7 +4,7 @@ A small coding agent for the terminal, built from scratch in Python.
 
 This repo is a hands-on way to learn how AI coding agents work. You start with a tiny agent loop and grow it, stage by stage, into a harness with tools, permissions, undo checkpoints, context compaction, local-model routing, workflows, subagents and skills. Every piece is small and typed, and every exercise comes with hints and tests that run offline.
 
-> **Where things stand:** the full scaffold is written (255 tests, 102 guided exercises). Stages 1 and 2 are implemented, and **113 of 255 tests pass**. See [docs/PROGRESS.md](docs/PROGRESS.md) for the exact state.
+> **Where things stand:** Stages 1–5 are implemented, plus the high-priority extensions: token-budget compaction, persistent permission rules/policies/approvals, optional OS shell sandboxing (`bwrap`/Docker/Podman), git checkpoints and worktrees, MCP stdio tools, hooks, the eval/trajectory harness, a lightweight repo map/symbol search, and multimodal image/document attachments. **221 of 298 tests pass**; the remaining failures are the Stages 6–11 scaffold exercises. See [docs/PROGRESS.md](docs/PROGRESS.md) for the exact state.
 
 ## What you end up with
 
@@ -59,7 +59,7 @@ cp .env.example .env      # then add OPENROUTER_API_KEY from openrouter.ai/keys
 Then:
 
 ```bash
-# Run the whole suite (currently 113 passing, 142 waiting on TODO stubs)
+# Run the whole suite (currently 221 passing, 77 waiting on Stages 6–11 stubs)
 .venv/bin/pytest -q
 
 # Run one exercise's tests

@@ -43,11 +43,21 @@ def estimate_tokens(messages: list[Message]) -> int:
                 chars += len(block["content"])
             elif block["type"] == "tool_use":
                 chars += len(block["name"]) + len(json.dumps(block["input"], separators=(",", ":")))
+            elif block["type"] == "image":
+                # Image token costs are roughly fixed by size/resolution, not base64 length.
+                chars += 4000
     return math.ceil(chars / 4)
 
 
 def should_compact(messages: list[Message], context_window: int, threshold: float = 0.75) -> bool:
     return estimate_tokens(messages) >= context_window * threshold
+
+
+def should_compact_budget(
+    messages: list[Message], context_window: int, reserve_tokens: int = 16_384
+) -> bool:
+    """Compact when the history approaches the window, leaving a safety reserve."""
+    return estimate_tokens(messages) > max(0, context_window - reserve_tokens)
 
 
 # TODO(4.2b): Return a NEW list where every tool_result longer than max_chars is
@@ -87,15 +97,87 @@ def split_for_compaction(messages: list[Message], keep_recent: int) -> tuple[lis
     return messages[:cut], messages[cut:]
 
 
+def split_by_tokens(messages: list[Message], keep_recent_tokens: int) -> tuple[list[Message], list[Message]]:
+    """Keep the newest user-turn spans that fit in keep_recent_tokens, always on a real user boundary."""
+    real_users = [
+        index
+        for index, message in enumerate(messages)
+        if message["role"] == "user" and not any(b["type"] == "tool_result" for b in message["content"])
+    ]
+    if not real_users:
+        return [], messages
+    kept_start = real_users[-1]
+    total = estimate_tokens(messages[kept_start:])
+    for index in range(len(real_users) - 2, -1, -1):
+        start = real_users[index]
+        end = kept_start
+        span_tokens = estimate_tokens(messages[start:end])
+        if total + span_tokens > keep_recent_tokens:
+            break
+        total += span_tokens
+        kept_start = start
+    if kept_start == 0:
+        return [], messages
+    return messages[:kept_start], messages[kept_start:]
+
+
+def collect_file_ops(messages: list[Message]) -> tuple[list[str], list[str]]:
+    """Track files read and files modified in a span of messages, preserving first-seen order."""
+    read_files: list[str] = []
+    modified_files: list[str] = []
+    for message in messages:
+        for block in message["content"]:
+            if block["type"] != "tool_use":
+                continue
+            path = str(block["input"].get("path") or "")
+            if not path:
+                continue
+            if block["name"] == "read_file" and path not in read_files:
+                read_files.append(path)
+            elif block["name"] in ("write_file", "edit_file") and path not in modified_files:
+                modified_files.append(path)
+    return read_files, modified_files
+
+
+def is_context_overflow_error(error: str | None) -> bool:
+    if not error:
+        return False
+    lowered = error.lower()
+    needles = (
+        "context length",
+        "context_length",
+        "context window",
+        "maximum context",
+        "too many tokens",
+        "prompt is too long",
+        "token limit",
+        "input is too long",
+    )
+    return any(needle in lowered for needle in needles)
+
+
 COMPACTION_REQUEST = """Summarize the conversation so far so that work can continue from your summary alone.
-Include: the user's goals, decisions made, files read/changed (with paths), commands run and their results,
-errors hit and how they were fixed, and what remains to be done. Be specific and concise."""
+Use these Markdown sections and be specific and concise:
+## Goal
+## Constraints & Preferences
+## Progress
+### Done
+### In Progress
+### Blocked
+## Key Decisions
+## Next Steps
+## Critical Context
+Include files read/changed with paths, commands run and their results, errors hit and how they were fixed,
+and what remains to be done. Mention any earlier summary facts that still matter."""
 
 
 @dataclass
 class CompactResult:
     summary: str
     messages: list[Message]
+    read_files: list[str] = field(default_factory=list)
+    modified_files: list[str] = field(default_factory=list)
+    tokens_before: int = 0
 
 
 @dataclass
@@ -105,6 +187,10 @@ class CompactOptions:
     tools: list[ToolSpec] = field(default_factory=list)
     keep_recent: int = 6
     max_tokens: int = 4000
+    reserve_tokens: int = 16_384
+    keep_recent_tokens: int = 20_000
+    use_token_budget: bool = False
+    previous_summary: str | None = None
 
 
 # TODO(4.2d): Summarize `old`, return the new, shorter history.
@@ -123,14 +209,28 @@ class CompactOptions:
 # Returns CompactResult(summary=..., messages=...) or None.
 # TEST: pytest tests/test_compaction.py
 async def compact(messages: list[Message], opts: CompactOptions) -> CompactResult | None:
-    old, recent = split_for_compaction(messages, opts.keep_recent)
+    if opts.use_token_budget:
+        old, recent = split_by_tokens(messages, opts.keep_recent_tokens)
+    else:
+        old, recent = split_for_compaction(messages, opts.keep_recent)
     if not old:
         return None
+    read_files, modified_files = collect_file_ops(old)
+    system = "You summarize coding sessions."
+    if opts.previous_summary:
+        system += f"\n\nPrevious summary to carry forward:\n{opts.previous_summary}"
+    if read_files or modified_files:
+        system += "\n\nTracked files:"
+        if read_files:
+            system += "\nRead: " + ", ".join(read_files)
+        if modified_files:
+            system += "\nModified: " + ", ".join(modified_files)
+    tokens_before = estimate_tokens(messages)
     done = await complete(
         opts.provider,
         ProviderRequest(
             model=opts.model,
-            system="You summarize coding sessions.",
+            system=system,
             messages=[*old, user_text(COMPACTION_REQUEST)],
             tools=opts.tools,
             max_tokens=opts.max_tokens,
@@ -147,4 +247,10 @@ async def compact(messages: list[Message], opts: CompactOptions) -> CompactResul
         if index == 0:
             content = [summary_block, *content]
         new_messages.append({"role": message["role"], "content": content})
-    return CompactResult(summary=summary, messages=new_messages)
+    return CompactResult(
+        summary=summary,
+        messages=new_messages,
+        read_files=read_files,
+        modified_files=modified_files,
+        tokens_before=tokens_before,
+    )

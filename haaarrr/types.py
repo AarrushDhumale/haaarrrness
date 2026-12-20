@@ -53,7 +53,16 @@ class ToolResultBlock(TypedDict):
     is_error: NotRequired[bool]
 
 
-ContentBlock = TextBlock | ThinkingBlock | ToolUseBlock | ToolResultBlock
+class ImageBlock(TypedDict):
+    """An image attachment. `data` is base64; providers translate to image wire formats."""
+
+    type: Literal["image"]
+    media_type: str
+    data: str
+    path: NotRequired[str]
+
+
+ContentBlock = TextBlock | ThinkingBlock | ToolUseBlock | ToolResultBlock | ImageBlock
 
 
 class Message(TypedDict):

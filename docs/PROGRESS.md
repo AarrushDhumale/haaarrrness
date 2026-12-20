@@ -1,15 +1,27 @@
 # Progress log
 
-Last updated: 2026-12-13.
+Last updated: 2026-12-20.
 
 This file exists so a new session — human or agent — can resume without re-reading the conversation. It records what is implemented, what is not, the decisions made along the way, and the next concrete steps. [docs/ROADMAP.md](ROADMAP.md) remains the master order; this file records progress against it.
 
 ## Where things stand
 
-- **Repo:** `github.com/AarrushDhumale/haaarrrness` (private), branch `main`, clean tree.
-- **Latest commit:** `e701ca3` — *Implement permission rules and prompt*.
-- **Template vs implementation:** the scaffold (all 102 stubs, 255 tests, wiring, docs) is complete. Implementation of the stubs has started: **113 of 255 tests pass**, 142 fail with `TODO(x.y)`. **Stages 1 and 2 are implemented.**
+- **Repo:** `github.com/AarrushDhumale/haaarrrness`, branch `main`.
+- **Latest state:** Stages 1–5 are implemented plus the high-priority extension set added on 2026-12-20:
+  - token-budget/structured compaction with file tracking, previous-summary carryover and REPL overflow recovery
+  - persistent permission rules/hard-deny policies/saved approvals and an improved shell classifier
+  - optional shell sandbox wrapper (`bwrap`, Docker, Podman) via `--sandbox`
+  - git-backed whole-tree checkpoints (`--git-checkpoints`) and worktree mode (`--worktree`)
+  - stdio MCP client/tools (`--mcp-config`), hooks (`--hooks`) with PreToolUse/PostToolUse/PermissionRequest/compact/session integration
+  - eval harness (`python -m haaarrr.evals`), `--trajectory` logs, and richer `-p --json` output
+  - lightweight repo map + `search_symbols` tool (no new dependencies)
+  - multimodal input: image blocks through OpenRouter/Anthropic adapters and document extraction for pdf/docx/xlsx/pptx/odf/html/text/rtf via `--attach` or `/attach`
+- **Tests:** **221 of 298 tests pass**. All 43 new extension tests pass; the 77 remaining failures are the original unstarted Stages 6–11 scaffold exercises. `mypy haaarrr tests` is clean.
+- **Template vs implementation:** the scaffold (all 102 stubs, 255 tests, wiring, docs) is complete, and **Stages 1–5 are implemented**.
+
+## Earlier milestones (kept for context)
 - **Answer key:** a complete private implementation lives outside this repo at `../haaarrr-answer-key` (255/255, `mypy` clean). It is a reference for unblocking, not for bulk copying, and it must never be pushed to this repo.
+- **Note:** the "Latest commit" and old setup commands below describe the 2026-12-13 Stages 1–2 checkpoint. Current code additionally includes Stages 3–5 and the extension set above. Use `.venv/bin/pytest tests/test_*advanced.py tests/test_sandbox.py tests/test_git_checkpoints.py tests/test_hooks.py tests/test_mcp.py tests/test_evals.py tests/test_repo_map.py tests/test_multimodal.py` to run the new high-priority feature tests.
 
 ### Setup and commands
 

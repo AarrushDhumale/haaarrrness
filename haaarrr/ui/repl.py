@@ -11,8 +11,14 @@ import json
 from dataclasses import dataclass
 from typing import Any
 
-from haaarrr.agent.compaction import CompactOptions, compact, should_compact
+from haaarrr.agent.compaction import (
+    CompactOptions,
+    compact,
+    is_context_overflow_error,
+    should_compact_budget,
+)
 from haaarrr.agent.loop import AgentOptions, LoopCallbacks, run_turn
+from haaarrr.attachments import AttachmentError, build_user_message
 from haaarrr.permissions import PromptAnswer
 from haaarrr.session.store import SessionStore
 from haaarrr.types import Message, ToolResultBlock, ToolUseBlock
@@ -90,6 +96,9 @@ class ReplOptions:
     context_window: int = 200_000
     # Stage 5+: mode, permission level, checkpoints. When set, lines starting with "/" go to handle_slash first.
     state: SessionState | None = None
+    reserve_tokens: int = 16_384
+    keep_recent_tokens: int = 20_000
+    previous_summary: str | None = None
 
 
 # TODO(1.6): The REPL.
@@ -118,14 +127,20 @@ class ReplOptions:
 async def start_repl(opts: ReplOptions) -> None:
     agent = opts.agent
 
+    previous_callbacks = agent.callbacks
+
     def show_event(event: dict[str, Any]) -> None:
         if event["type"] == "text_delta":
             print(event["text"], end="", flush=True)
         elif event["type"] == "thinking_delta":
             print(c.dim(event["text"]), end="", flush=True)
+        if previous_callbacks is not None and previous_callbacks.on_event is not None:
+            previous_callbacks.on_event(event)
 
     def show_tool_start(call: ToolUseBlock) -> None:
         print(c.cyan("· ") + format_tool_call(call))
+        if previous_callbacks is not None and previous_callbacks.on_tool_start is not None:
+            previous_callbacks.on_tool_start(call)
 
     def show_tool_end(call: ToolUseBlock, result: ToolResultBlock) -> None:
         content = str(result.get("content", ""))
@@ -134,8 +149,9 @@ async def start_repl(opts: ReplOptions) -> None:
             first = first[:100] + "…"
         colour = c.red if result.get("is_error") else c.dim
         print(colour("  " + first))
+        if previous_callbacks is not None and previous_callbacks.on_tool_end is not None:
+            previous_callbacks.on_tool_end(call, result)
 
-    previous_callbacks = agent.callbacks
     agent.callbacks = LoopCallbacks(
         on_event=show_event,
         on_tool_start=show_tool_start,
@@ -144,9 +160,18 @@ async def start_repl(opts: ReplOptions) -> None:
     )
 
     async def run_compaction(force: bool) -> None:
-        if not force and not should_compact(opts.history, opts.context_window):
+        if not force and not should_compact_budget(opts.history, opts.context_window, opts.reserve_tokens):
             return
         before = len(opts.history)
+        if agent.hooks is not None:
+            pre = await agent.hooks.run(
+                "PreCompact",
+                {"message_count": before, "force": force},
+                cwd=agent.ctx.cwd,
+            )
+            if pre.blocked:
+                print(c.red(f"compaction blocked by hook: {pre.reason}"))
+                return
         try:
             result = await compact(
                 opts.history,
@@ -154,6 +179,10 @@ async def start_repl(opts: ReplOptions) -> None:
                     provider=agent.provider,
                     model=agent.model,
                     tools=agent.tools.specs(),
+                    reserve_tokens=opts.reserve_tokens,
+                    keep_recent_tokens=opts.keep_recent_tokens,
+                    use_token_budget=True,
+                    previous_summary=opts.previous_summary,
                 ),
             )
         except Exception as e:
@@ -164,8 +193,20 @@ async def start_repl(opts: ReplOptions) -> None:
                 print(c.dim("Nothing to compact."))
             return
         opts.history[:] = result.messages
+        opts.previous_summary = result.summary
         if opts.store is not None and opts.session_id is not None:
             opts.store.append_compaction(opts.session_id, result.summary, result.messages)
+        if agent.hooks is not None:
+            await agent.hooks.run(
+                "PostCompact",
+                {
+                    "summary": result.summary,
+                    "message_count": len(result.messages),
+                    "read_files": result.read_files,
+                    "modified_files": result.modified_files,
+                },
+                cwd=agent.ctx.cwd,
+            )
         print(c.dim(f"Compacted {before} messages into {len(result.messages)}."))
 
     while True:
@@ -192,27 +233,67 @@ async def start_repl(opts: ReplOptions) -> None:
                 continue
 
         await run_compaction(force=False)
-        signal = asyncio.Event()
-        agent.signal = signal
-        agent.ctx.signal = signal
-        turn = asyncio.create_task(run_turn(opts.history, line, agent))
-        try:
-            result = await turn
-        except KeyboardInterrupt:
-            signal.set()
-            print(c.dim("\n[interrupting…]"))
-            try:
-                result = await turn
-            except KeyboardInterrupt:
-                turn.cancel()
-                print(c.dim("[cancelled]"))
+        if opts.state is not None and opts.state.checkpoints.git is not None:
+            opts.state.checkpoints.snapshot_all(f"before turn: {line[:60]}")
+        if agent.hooks is not None:
+            submitted = await agent.hooks.run(
+                "UserPromptSubmit", {"prompt": line}, cwd=agent.ctx.cwd
+            )
+            if submitted.blocked:
+                print(c.red(f"prompt blocked by hook: {submitted.reason}"))
                 continue
+
+        pending = list(opts.state.pending_attachments) if opts.state is not None else []
+        if pending and opts.state is not None:
+            try:
+                turn_input: Message | str = build_user_message(line, pending, agent.ctx.cwd)
+            except AttachmentError as e:
+                print(c.red(f"attachment error: {e}"))
+                continue
+            opts.state.pending_attachments.clear()
+        else:
+            turn_input = line
+
+        async def execute_turn(message: Message | str) -> Any:
+            signal = asyncio.Event()
+            agent.signal = signal
+            agent.ctx.signal = signal
+            turn = asyncio.create_task(run_turn(opts.history, message, agent))
+            try:
+                return await turn
+            except KeyboardInterrupt:
+                signal.set()
+                print(c.dim("\n[interrupting…]"))
+                try:
+                    return await turn
+                except KeyboardInterrupt:
+                    turn.cancel()
+                    print(c.dim("[cancelled]"))
+                    return None
+            finally:
+                agent.signal = None
+                agent.ctx.signal = None
+
+        try:
+            result = await execute_turn(turn_input)
         except Exception as e:
             print(c.red(f"error: {e}"))
             continue
-        finally:
-            agent.signal = None
-            agent.ctx.signal = None
+        if result is not None and result.stop_reason == "error" and is_context_overflow_error(result.error):
+            retry_message: Message | str = turn_input
+            if opts.history and opts.history[-1]["role"] == "user":
+                last_entry = opts.history[-1]
+                if not any(block["type"] == "tool_result" for block in last_entry["content"]):
+                    retry_message = opts.history.pop()
+            print(c.dim("Context overflow — compacting and retrying…"))
+            await run_compaction(force=True)
+            try:
+                result = await execute_turn(retry_message)
+            except Exception as e:
+                print(c.red(f"error: {e}"))
+                continue
+        if result is None:
+            continue
 
         print()
         if result.error:

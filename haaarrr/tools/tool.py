@@ -13,6 +13,8 @@ import asyncio
 from dataclasses import dataclass, field
 from typing import Any, Protocol
 
+from haaarrr.sandbox import SandboxConfig
+
 from haaarrr.providers.provider import ToolSpec
 
 
@@ -28,10 +30,14 @@ class ToolContext:
     read_files: set[str] = field(default_factory=set)
     # Set when the user aborts (Ctrl-C). Long-running tools should stop.
     signal: asyncio.Event | None = None
+    # Optional OS sandbox wrapper for the bash tool.
+    sandbox: SandboxConfig | None = None
 
 
-def new_tool_context(cwd: str, signal: asyncio.Event | None = None) -> ToolContext:
-    return ToolContext(cwd=cwd, read_files=set(), signal=signal)
+def new_tool_context(
+    cwd: str, signal: asyncio.Event | None = None, sandbox: SandboxConfig | None = None
+) -> ToolContext:
+    return ToolContext(cwd=cwd, read_files=set(), signal=signal, sandbox=sandbox)
 
 
 class Tool(Protocol):
