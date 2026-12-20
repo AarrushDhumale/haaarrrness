@@ -20,6 +20,7 @@ from haaarrr.agent.compaction import (
 from haaarrr.agent.loop import AgentOptions, LoopCallbacks, run_turn
 from haaarrr.attachments import AttachmentError, build_user_message
 from haaarrr.permissions import PromptAnswer
+from haaarrr.routing import Router
 from haaarrr.session.store import SessionStore
 from haaarrr.types import Message, ToolResultBlock, ToolUseBlock
 from haaarrr.ui.commands import SessionState, handle_slash
@@ -99,6 +100,7 @@ class ReplOptions:
     reserve_tokens: int = 16_384
     keep_recent_tokens: int = 20_000
     previous_summary: str | None = None
+    router: Router | None = None
 
 
 # TODO(1.6): The REPL.
@@ -173,11 +175,14 @@ async def start_repl(opts: ReplOptions) -> None:
                 print(c.red(f"compaction blocked by hook: {pre.reason}"))
                 return
         try:
+            compaction_model = (
+                opts.router.route("compaction").model if opts.router is not None else agent.model
+            )
             result = await compact(
                 opts.history,
                 CompactOptions(
                     provider=agent.provider,
-                    model=agent.model,
+                    model=compaction_model,
                     tools=agent.tools.specs(),
                     reserve_tokens=opts.reserve_tokens,
                     keep_recent_tokens=opts.keep_recent_tokens,

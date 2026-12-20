@@ -35,6 +35,7 @@ from haaarrr.permissions import (
 from haaarrr.providers.anthropic import AnthropicProvider
 from haaarrr.providers.openrouter import OpenRouterProvider
 from haaarrr.providers.provider import Provider
+from haaarrr.routing import Router, RoutedProvider, check_local_health
 from haaarrr.sandbox import SANDBOX_MODES, SandboxConfig
 from haaarrr.session.store import SessionStore
 from haaarrr.tools.index import default_registry
@@ -204,6 +205,7 @@ async def main(argv: list[str]) -> int:
 
     load_dotenv()
     cfg = load_config()
+    tracer = Tracer()
     provider_name = args.provider or "openrouter"
     provider: Provider
     if provider_name == "anthropic":
@@ -223,6 +225,17 @@ async def main(argv: list[str]) -> int:
             api_key=cfg.api_key, base_url=cfg.base_url, app_name=cfg.app_name, app_url=cfg.app_url
         )
     model = args.model or cfg.model
+
+    router: Router | None = None
+    if cfg.local.model:
+        local_available = await check_local_health(cfg.local.base_url)
+        router = Router(
+            remote_model=model,
+            local_model=cfg.local.model,
+            local_available=local_available,
+        )
+        local_provider = OpenRouterProvider(base_url=cfg.local.base_url)
+        provider = RoutedProvider(router, local_provider, provider, tracer)
 
     cwd = os.getcwd()
     if args.worktree:
@@ -395,7 +408,6 @@ async def main(argv: list[str]) -> int:
             on_tool_end=callback_tool_end,
             on_message=persist,
         )
-        tracer = Tracer()
         if args.explain:
             def print_trace(event: TraceEvent) -> None:
                 indent = "  " * event.depth
@@ -483,6 +495,7 @@ async def main(argv: list[str]) -> int:
                 reserve_tokens=cfg.reserve_tokens,
                 keep_recent_tokens=cfg.keep_recent_tokens,
                 previous_summary=last_summary,
+                router=router,
             )
         )
         return 0
