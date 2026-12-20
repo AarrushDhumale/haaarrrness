@@ -7,7 +7,7 @@ This file exists so a new session — human or agent — can resume without re-r
 ## Where things stand
 
 - **Repo:** `github.com/AarrushDhumale/haaarrrness`, branch `main`.
-- **Latest state:** Stages 1–7 are implemented (Stage 6 adds plain-English explainers, the Tracer event bus, Rich workflow/agent-tree rendering, and `--explain` narration; Stage 7 adds local-model health checks, task classification, route decisions, and a `RoutedProvider` that escalates local failures/bad tool JSON to the remote model, wired into CLI compaction when `HAAARRR_LOCAL_MODEL` is set) plus the high-priority extension set added on 2026-12-20:
+- **Latest state:** Stages 1–8 are implemented (Stage 6 adds plain-English explainers, the Tracer event bus, Rich workflow/agent-tree rendering, and `--explain` narration; Stage 7 adds local-model health checks, task classification, route decisions, and a `RoutedProvider` that escalates local failures/bad tool JSON to the remote model; Stage 8 adds the six workflow patterns, selector with heuristic fallback, `/workflow`, and forced `--workflow` execution) plus the high-priority extension set added on 2026-12-20:
   - token-budget/structured compaction with file tracking, previous-summary carryover and REPL overflow recovery
   - persistent permission rules/hard-deny policies/saved approvals and an improved shell classifier
   - optional shell sandbox wrapper (`bwrap`, Docker, Podman) via `--sandbox`
@@ -16,7 +16,7 @@ This file exists so a new session — human or agent — can resume without re-r
   - eval harness (`python -m haaarrr.evals`), `--trajectory` logs, and richer `-p --json` output
   - lightweight repo map + `search_symbols` tool (no new dependencies)
   - multimodal input: image blocks through OpenRouter/Anthropic adapters and document extraction for pdf/docx/xlsx/pptx/odf/html/text/rtf via `--attach` or `/attach`
-- **Tests:** **244 of 298 tests pass**. All 43 new extension tests and all Stage 6–7 tests pass; the 54 remaining failures are the original unstarted Stages 8–11 scaffold exercises (plus their integration tests). `mypy haaarrr tests` is clean.
+- **Tests:** **259 of 298 tests pass**. All 43 new extension tests and all Stage 6–8 tests pass; the 39 remaining failures are the original unstarted Stages 9–11 scaffold exercises (plus their integration tests). `mypy haaarrr tests` is clean.
 - **Template vs implementation:** the scaffold (all 102 stubs, 255 tests, wiring, docs) is complete, and **Stages 1–5 are implemented**.
 
 ## Earlier milestones (kept for context)

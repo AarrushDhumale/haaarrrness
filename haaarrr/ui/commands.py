@@ -69,7 +69,18 @@ def cmd_undo(arg: str, state: SessionState) -> str:
 # HINT: Valid names come from haaarrr.workflows.base.WORKFLOW_NAMES. "auto" sets state.workflow = None.
 #       No argument -> "Workflow: auto" or "Workflow: prompt_chain". Unknown -> "Unknown workflow 'x'. Choose: ..."
 def cmd_workflow(arg: str, state: SessionState) -> str:
-    raise NotImplementedError("TODO(8.3): cmd_workflow")
+    from haaarrr.workflows.base import WORKFLOW_NAMES
+
+    choice = arg.strip()
+    if not choice:
+        return f"Workflow: {state.workflow or 'auto'}"
+    if choice == "auto":
+        state.workflow = None
+        return "Workflow set to auto"
+    if choice not in WORKFLOW_NAMES:
+        return f"Unknown workflow '{choice}'. Choose: {', '.join([*WORKFLOW_NAMES, 'auto'])}"
+    state.workflow = choice
+    return f"Workflow set to {choice}"
 
 
 # TODO(11.1e): /skill [name]

@@ -4,7 +4,7 @@ A small coding agent for the terminal, built from scratch in Python.
 
 This repo is a hands-on way to learn how AI coding agents work. You start with a tiny agent loop and grow it, stage by stage, into a harness with tools, permissions, undo checkpoints, context compaction, local-model routing, workflows, subagents and skills. Every piece is small and typed, and every exercise comes with hints and tests that run offline.
 
-> **Where things stand:** Stages 1–7 are implemented, plus the high-priority extensions: token-budget compaction, persistent permission rules/policies/approvals, optional OS shell sandboxing (`bwrap`/Docker/Podman), git checkpoints and worktrees, MCP stdio tools, hooks, the eval/trajectory harness, a lightweight repo map/symbol search, and multimodal image/document attachments. **244 of 298 tests pass**; the remaining failures are the Stages 8–11 scaffold exercises. See [docs/PROGRESS.md](docs/PROGRESS.md) for the exact state.
+> **Where things stand:** Stages 1–8 are implemented, plus the high-priority extensions: token-budget compaction, persistent permission rules/policies/approvals, optional OS shell sandboxing (`bwrap`/Docker/Podman), git checkpoints and worktrees, MCP stdio tools, hooks, the eval/trajectory harness, a lightweight repo map/symbol search, and multimodal image/document attachments. **259 of 298 tests pass**; the remaining failures are the Stages 9–11 scaffold exercises. See [docs/PROGRESS.md](docs/PROGRESS.md) for the exact state.
 
 ## What you end up with
 
@@ -59,7 +59,7 @@ cp .env.example .env      # then add OPENROUTER_API_KEY from openrouter.ai/keys
 Then:
 
 ```bash
-# Run the whole suite (currently 236 passing, 62 waiting on Stages 7–11 stubs)
+# Run the whole suite (currently 244 passing, 54 waiting on Stages 8–11 stubs)
 .venv/bin/pytest -q
 
 # Run one exercise's tests

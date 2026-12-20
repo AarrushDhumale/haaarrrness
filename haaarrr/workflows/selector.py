@@ -46,7 +46,23 @@ Task: {task}"""
 # HINT: must be a dict whose "workflow" is a string in WORKFLOW_NAMES. Otherwise return None.
 # HINT: reason = data.get("reason") if it is a str else "". params = data.get("params") if it is a dict else {}.
 def parse_choice(raw: str) -> WorkflowChoice | None:
-    raise NotImplementedError("TODO(8.2a): parse_choice")
+    try:
+        match = re.search(r"\{.*\}", raw, re.DOTALL)
+        if not match:
+            return None
+        data: Any = json.loads(match.group(0))
+    except (ValueError, TypeError):
+        return None
+    if not isinstance(data, dict):
+        return None
+    name = data.get("workflow")
+    if not isinstance(name, str) or name not in WORKFLOW_NAMES:
+        return None
+    reason_raw = data.get("reason")
+    reason: str = reason_raw if isinstance(reason_raw, str) else ""
+    params_raw = data.get("params")
+    params: dict[str, Any] = params_raw if isinstance(params_raw, dict) else {}
+    return WorkflowChoice(name=name, reason=reason, params=params)
 
 
 # TODO(8.2b): Rules that work with no model at all (offline, or the selector failed).
@@ -59,7 +75,28 @@ def parse_choice(raw: str) -> WorkflowChoice | None:
 #   otherwise -> direct
 # HINT: reason should say which rule fired, e.g. "heuristic: mentions 'compare'".
 def heuristic_choice(task: str) -> WorkflowChoice:
-    raise NotImplementedError("TODO(8.2b): heuristic_choice")
+    lowered = task.lower()
+    for keyword in ("until", "polish", "refine", "make sure it's good"):
+        if keyword in lowered:
+            return WorkflowChoice(
+                "evaluator_optimizer",
+                f"heuristic: mentions '{keyword}'",
+            )
+    for keyword in ("in parallel", "compare", "each of", "cross-check"):
+        if keyword in lowered:
+            return WorkflowChoice("parallelization", f"heuristic: mentions '{keyword}'")
+    for keyword in ("multiple files", "across the codebase", "big project"):
+        if keyword in lowered:
+            return WorkflowChoice(
+                "orchestrator_workers",
+                f"heuristic: mentions '{keyword}'",
+            )
+    if "step by step" in lowered or "outline" in lowered or ("first" in lowered and "then" in lowered):
+        return WorkflowChoice(
+            "prompt_chain",
+            "heuristic: sequential or step-by-step wording",
+        )
+    return WorkflowChoice("direct", "heuristic: default to the simplest direct workflow")
 
 
 # TODO(8.2c): Choose a workflow: model first, then heuristics.
@@ -69,7 +106,22 @@ def heuristic_choice(task: str) -> WorkflowChoice:
 #       f"{choice.name}: {choice.reason}".
 # GOTCHA: the selector costs a model call on EVERY task. Use the cheapest model for ctx (stage 7 routes it local).
 async def select_workflow(task: str, ctx: WorkflowContext) -> WorkflowChoice:
-    raise NotImplementedError("TODO(8.2c): select_workflow")
+    usage = Usage()
+    choice: WorkflowChoice | None = None
+    try:
+        raw = await ask(
+            ctx,
+            SELECTOR_PROMPT.format(names=", ".join(WORKFLOW_NAMES), task=task),
+            usage=usage,
+        )
+        choice = parse_choice(raw)
+    except Exception:
+        choice = None
+    if choice is None:
+        choice = heuristic_choice(task)
+    if ctx.tracer is not None:
+        ctx.tracer.emit("workflow", f"{choice.name}: {choice.reason}")
+    return choice
 
 
 async def run_workflow(choice: WorkflowChoice, task: str, ctx: WorkflowContext) -> WorkflowResult:

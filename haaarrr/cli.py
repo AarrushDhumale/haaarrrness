@@ -44,6 +44,8 @@ from haaarrr.trace import TraceEvent, Tracer, tracing_callbacks
 from haaarrr.types import Message, ToolResultBlock, ToolUseBlock, text_of
 from haaarrr.ui.commands import SessionState
 from haaarrr.ui.repl import ReplOptions, ask_permission, start_repl
+from haaarrr.workflows.base import WORKFLOW_NAMES, WorkflowContext
+from haaarrr.workflows.selector import WorkflowChoice, run_workflow
 
 HELP = """haaarrr: a tiny coding agent
 
@@ -150,6 +152,10 @@ def parse_args(argv: list[str]) -> CliArgs:
                 except ValueError:
                     raise ValueError(f"Invalid --max-cost: {value}") from None
             elif arg == "--workflow":
+                if value not in (*WORKFLOW_NAMES, "auto"):
+                    raise ValueError(
+                        f"Invalid --workflow: {value} (choose {', '.join([*WORKFLOW_NAMES, 'auto'])})"
+                    )
                 args.workflow = value
             elif arg in ("-a", "--attach"):
                 args.attach.append(value)
@@ -266,7 +272,11 @@ async def main(argv: list[str]) -> int:
         level = "yolo"
     if args.yolo:
         level = "yolo"
-    state = SessionState(mode=mode, level=level)
+    state = SessionState(
+        mode=mode,
+        level=level,
+        workflow=None if args.workflow in (None, "auto") else args.workflow,
+    )
     if args.git_checkpoints or cfg.git_checkpoints:
         manager = GitCheckpointManager(cwd)
         if manager.available:
@@ -429,6 +439,56 @@ async def main(argv: list[str]) -> int:
             callbacks=callbacks,
             hooks=hooks,
         )
+
+        if args.prompt is not None and state.workflow not in (None, "direct"):
+            workflow_name = state.workflow
+            assert workflow_name is not None
+            if args.explain:
+                tracer.emit("workflow", f"{workflow_name}: forced by --workflow")
+            wf_ctx = WorkflowContext(
+                provider=provider,
+                model=model,
+                system=system,
+                max_tokens=cfg.max_tokens,
+                tracer=tracer,
+            )
+            wf_result = await run_workflow(
+                WorkflowChoice(workflow_name, "forced by --workflow"),
+                args.prompt,
+                wf_ctx,
+            )
+            if args.json:
+                print(
+                    json.dumps(
+                        {
+                            "text": wf_result.text,
+                            "stop_reason": "end_turn",
+                            "usage": {
+                                "input_tokens": wf_result.usage.input_tokens,
+                                "output_tokens": wf_result.usage.output_tokens,
+                                "cache_read_tokens": wf_result.usage.cache_read_tokens,
+                                "cache_write_tokens": wf_result.usage.cache_write_tokens,
+                                "cost_usd": wf_result.usage.cost_usd,
+                            },
+                            "error": None,
+                            "iterations": len(wf_result.steps_run),
+                            "session_id": session_id,
+                            "workflow": workflow_name,
+                        }
+                    )
+                )
+            else:
+                print(wf_result.text)
+            if trajectory_path:
+                log_trajectory(
+                    {
+                        "type": "result",
+                        "workflow": workflow_name,
+                        "steps_run": wf_result.steps_run,
+                        "text": wf_result.text,
+                    }
+                )
+            return 0
 
         if args.prompt is not None:
             turn_input: str | Message = args.prompt

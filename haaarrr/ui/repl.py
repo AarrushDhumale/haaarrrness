@@ -24,6 +24,8 @@ from haaarrr.routing import Router
 from haaarrr.session.store import SessionStore
 from haaarrr.types import Message, ToolResultBlock, ToolUseBlock
 from haaarrr.ui.commands import SessionState, handle_slash
+from haaarrr.workflows.base import WorkflowContext
+from haaarrr.workflows.selector import WorkflowChoice, run_workflow
 
 
 class c:
@@ -258,6 +260,32 @@ async def start_repl(opts: ReplOptions) -> None:
             opts.state.pending_attachments.clear()
         else:
             turn_input = line
+
+        if opts.state is not None and opts.state.workflow not in (None, "direct"):
+            workflow_name = opts.state.workflow
+            try:
+                wf_result = await run_workflow(
+                    WorkflowChoice(workflow_name, "forced by /workflow"),
+                    line,
+                    WorkflowContext(
+                        provider=agent.provider,
+                        model=agent.model,
+                        system=agent.system,
+                        max_tokens=agent.max_tokens,
+                    ),
+                )
+            except Exception as e:
+                print(c.red(f"error: {e}"))
+                continue
+            print(wf_result.text)
+            print()
+            footer = [f"{wf_result.usage.input_tokens} in", f"{wf_result.usage.output_tokens} out"]
+            if wf_result.usage.cache_read_tokens:
+                footer.insert(1, f"{wf_result.usage.cache_read_tokens} cached")
+            if wf_result.usage.cost_usd is not None:
+                footer.append(f"${wf_result.usage.cost_usd:.4f}")
+            print(c.dim(" · ".join(footer)))
+            continue
 
         async def execute_turn(message: Message | str) -> Any:
             signal = asyncio.Event()
