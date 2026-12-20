@@ -153,7 +153,7 @@ An SDK hides all of that behind an iterator. Doing it by hand makes the retry la
 
 ## 14. Interactive UI progression and Textual TUI
 
-**Choice.** Keep the plain ANSI REPL as a stable fallback and implemented the full-screen Textual TUI (`haaarrr/ui/tui/`) for interactive terminals. The CLI launches the TUI by default on a TTY; `--plain` forces the REPL and headless/non-TTY runs stay non-TUI.
+**Choice.** Keep the plain ANSI REPL as a stable fallback and implemented the full-screen Textual TUI (`haaarrr/ui/tui/`) for interactive terminals. The main chat column stays focused on messages and tool cards, while a right sidebar is split into **Files** (project tree with read/write/edit trace annotations), **Usage** (tokens, cache, cost, budget, context estimate), and **Activity** (agents/subagents, active/used tools, skills, hooks). The CLI launches the TUI by default on a TTY; `--plain` forces the REPL and headless/non-TTY runs stay non-TUI.
 
 **Why.** The engine is callback/trace-driven; the TUI reuses `LoopCallbacks`, a shared `TuiController` for turn/slash/compaction/session/budget logic, `PermissionBridge` + a modal for permission prompts, and existing sessions/workflows/attachments/budget state. Textual matches the Rich ecosystem and supports async workers/modals plus fast `Pilot` tests with fake providers.
 

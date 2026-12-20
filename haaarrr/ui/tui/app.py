@@ -9,6 +9,7 @@ from typing import Any
 from textual import on
 from textual.app import App, ComposeResult
 from textual.binding import Binding
+from textual.containers import Horizontal, Vertical, VerticalScroll
 from textual.message import Message
 from textual.widgets import Footer, Header
 
@@ -19,6 +20,7 @@ from haaarrr.types import ToolResultBlock, ToolUseBlock
 from haaarrr.ui.repl import ReplOptions
 from haaarrr.ui.tui.controller import TuiController, TurnOutcome
 from haaarrr.ui.tui.modals import HelpModal, PermissionModal, SessionPickerModal
+from haaarrr.ui.tui.panels import ActivityPanel, FilesPanel, UsagePanel
 from haaarrr.ui.tui.widgets import (
     AssistantBlock,
     Composer,
@@ -62,6 +64,20 @@ class TuiApp(App[None]):
     CSS = """
     Screen {
         layout: vertical;
+    }
+    #main-area {
+        height: 1fr;
+    }
+    #chat-column {
+        width: 1fr;
+    }
+    #sidebar {
+        width: 38;
+        border: round #444444;
+        padding: 0 1;
+    }
+    .sidebar-panel {
+        margin-bottom: 1;
     }
     #transcript {
         height: 1fr;
@@ -151,6 +167,9 @@ class TuiApp(App[None]):
         self.current_assistant: AssistantBlock | None = None
         self.tool_cards: dict[str, ToolCard] = {}
         self.busy = False
+        self.active_tools: dict[str, str] = {}
+        self.tool_counts: dict[str, int] = {}
+        self.skills_used: list[str] = []
         self._install_callbacks()
 
     def _install_callbacks(self) -> None:
@@ -186,13 +205,20 @@ class TuiApp(App[None]):
 
     def compose(self) -> ComposeResult:
         yield Header(show_clock=False)
-        yield Transcript()
-        yield Composer()
+        with Horizontal(id="main-area"):
+            with Vertical(id="chat-column"):
+                yield Transcript()
+                yield Composer()
+            with VerticalScroll(id="sidebar"):
+                yield FilesPanel(self.opts.agent.ctx.cwd)
+                yield UsagePanel()
+                yield ActivityPanel()
         yield StatusBar()
         yield Footer()
 
     def on_mount(self) -> None:
         self.refresh_status()
+        self.refresh_side_panels()
         self.query_one(Composer).focus()
 
     @property
@@ -207,9 +233,31 @@ class TuiApp(App[None]):
     def status_bar(self) -> StatusBar:
         return self.query_one(StatusBar)
 
+    @property
+    def files_panel(self) -> FilesPanel:
+        return self.query_one(FilesPanel)
+
+    @property
+    def usage_panel(self) -> UsagePanel:
+        return self.query_one(UsagePanel)
+
+    @property
+    def activity_panel(self) -> ActivityPanel:
+        return self.query_one(ActivityPanel)
+
     def refresh_status(self) -> None:
         self.controller.running = self.busy
         self.status_bar.refresh_status(self.controller)
+
+    def refresh_side_panels(self) -> None:
+        self.controller.running = self.busy
+        self.usage_panel.refresh_usage(self.controller)
+        self.activity_panel.refresh_activity(
+            self.controller,
+            active_tools=self.active_tools,
+            tool_counts=self.tool_counts,
+            skills_used=self.skills_used,
+        )
 
     async def add_system(self, text: str, *, error: bool = False) -> None:
         await self.transcript.mount(SystemBlock(text, error=error))
@@ -244,12 +292,17 @@ class TuiApp(App[None]):
             if result is not None:
                 await self.add_system(result)
                 self.refresh_status()
+                self.refresh_side_panels()
                 return
             await self.add_system(f"Unknown command: {text}", error=True)
             return
 
+        if self.opts.state is not None and self.opts.state.pending_skill:
+            self.skills_used.append(self.opts.state.pending_skill)
         self.busy = True
+        self.active_tools.clear()
         self.refresh_status()
+        self.refresh_side_panels()
         self.tool_cards.clear()
         await self.transcript.mount(UserBlock(text))
         self.current_assistant = AssistantBlock()
@@ -274,13 +327,25 @@ class TuiApp(App[None]):
 
     @on(ToolStarted)
     async def handle_tool_started(self, message: ToolStarted) -> None:
-        card = ToolCard(message.call)
-        self.tool_cards[message.call["id"]] = card
+        call = message.call
+        self.active_tools[call["id"]] = call["name"]
+        self.tool_counts[call["name"]] = self.tool_counts.get(call["name"], 0) + 1
+        if call["name"] == "use_skill":
+            skill_name = call["input"].get("name")
+            if isinstance(skill_name, str) and skill_name:
+                self.skills_used.append(skill_name)
+        self.files_panel.mark_call(call)
+        self.refresh_side_panels()
+        card = ToolCard(call)
+        self.tool_cards[call["id"]] = card
         await self.transcript.mount(card)
         self.transcript.scroll_end(animate=False)
 
     @on(ToolFinished)
     async def handle_tool_finished(self, message: ToolFinished) -> None:
+        self.active_tools.pop(message.call["id"], None)
+        self.files_panel.refresh_tree()
+        self.refresh_side_panels()
         card = self.tool_cards.get(message.call["id"])
         if card is not None:
             card.finish(message.call, message.result)
@@ -309,13 +374,16 @@ class TuiApp(App[None]):
         ):
             await self.current_assistant.remove()
         self.current_assistant = None
+        self.active_tools.clear()
         self.refresh_status()
+        self.refresh_side_panels()
         self.composer.focus()
 
     async def _resume_session(self, session_id: str) -> None:
         notice = await self.controller.resume_session(session_id)
         await self.add_system(notice)
         self.refresh_status()
+        self.refresh_side_panels()
 
     def open_session_picker(self) -> None:
         if self.controller.store is None:

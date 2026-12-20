@@ -119,7 +119,7 @@ Examples:
 /exit
 ```
 
-TUI-specific keys: Enter sends, Shift+Enter inserts a newline, Up/Down navigates single-line input history, Ctrl+C aborts the active turn (or clears input), Ctrl+D quits, Ctrl+S opens the session picker, `/help` opens the keybinding/command modal. Permission requests open a modal with `y` Allow once, `a` Always allow, `n`/Esc Deny.
+TUI-specific keys: Enter sends, Shift+Enter inserts a newline, Up/Down navigates single-line input history, Ctrl+C aborts the active turn (or clears input), Ctrl+D quits, Ctrl+S opens the session picker, `/help` opens the keybinding/command modal. Permission requests open a modal with `y` Allow once, `a` Always allow, `n`/Esc Deny. The right sidebar has **Files** (project tree with `[R]`/`[W]`/`[E]` trace markers), **Usage** (input/output/total, cache read/write, cost, budget, estimated context), and **Activity** (main/subagent tree, active and used tools, pending/used/available skills, hooks).
 
 `/attach` paths are resolved with the same project path jail as file tools, so files must be inside the current project directory. `/skill <name>` applies the skill body to the next user message.
 

@@ -4,7 +4,7 @@ A small coding agent for the terminal, built from scratch in Python.
 
 This repo started as a hands-on way to learn how AI coding agents work: a tiny agent loop grown stage by stage into a harness with tools, permissions, undo checkpoints, context compaction, local-model routing, workflows, subagents and skills. Every piece is small and typed, and the test suite runs offline.
 
-> **Where things stand:** Stages 1–11 are implemented plus a full-screen Textual TUI, and all **306 tests pass** (`mypy` strict clean). Beyond the core stages, the repo includes token-budget compaction, persistent permissions/policies/approvals, optional shell sandboxing (`bwrap`/Docker/Podman), git checkpoints and worktrees, MCP stdio tools, lifecycle hooks, an eval/trajectory harness, a lightweight repo map/symbol search, and multimodal image/document attachments. See [docs/PROGRESS.md](docs/PROGRESS.md) for the exact state.
+> **Where things stand:** Stages 1–11 are implemented plus a full-screen Textual TUI, and all **307 tests pass** (`mypy` strict clean). Beyond the core stages, the repo includes token-budget compaction, persistent permissions/policies/approvals, optional shell sandboxing (`bwrap`/Docker/Podman), git checkpoints and worktrees, MCP stdio tools, lifecycle hooks, an eval/trajectory harness, a lightweight repo map/symbol search, and multimodal image/document attachments. See [docs/PROGRESS.md](docs/PROGRESS.md) for the exact state.
 
 ## What you get
 
@@ -64,7 +64,7 @@ chmod 600 .env
 Then:
 
 ```bash
-# Run the whole suite (306 passing, offline — no API key needed)
+# Run the whole suite (307 passing, offline — no API key needed)
 .venv/bin/pytest -q
 
 # Run one section's tests
@@ -94,7 +94,7 @@ Tests use recorded SSE fixtures, `FakeProvider`/`EchoProvider` and `httpx.MockTr
 .venv/bin/python -m haaarrr -m deepseek/deepseek-v4.1-flash --plain # plain ANSI REPL
 ```
 
-TUI features: scrollable transcript with streaming markdown + dim thinking, tool cards with running/done/error state and edit/write diff previews, permission modal (once/always/deny), multiline composer with input history, live status bar (model/mode/permissions/workflow/session/tokens/cost/budget/sandbox/routing/git/attachments), slash commands, `/help` modal, `/sessions` session picker, Ctrl-C abort, Ctrl-D quit.
+TUI features: scrollable transcript with streaming markdown + dim thinking, tool cards with running/done/error state and edit/write diff previews, permission modal (once/always/deny), multiline composer with input history, status bar (model/mode/permissions/workflow/session/routing/sandbox/git/attachments), a right sidebar with three live sections — **Files** (project tree with read/write/edit trace markers), **Usage** (input/output/cache read/cache write/total/cost/budget/context), and **Activity** (active agents/subagents tree, active/used tools, skills pending/used/available, hooks) — slash commands, `/help` modal, `/sessions` session picker, Ctrl-C abort, Ctrl-D quit.
 
 ### Plain REPL
 

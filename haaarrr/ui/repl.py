@@ -20,6 +20,7 @@ from haaarrr.agent.compaction import (
 )
 from haaarrr.agent.loop import AgentOptions, LoopCallbacks, run_turn
 from haaarrr.attachments import AttachmentError, build_user_message
+from haaarrr.agents.tree import AgentTree
 from haaarrr.budget import Budget
 from haaarrr.permissions import PromptAnswer
 from haaarrr.routing import Router
@@ -119,6 +120,7 @@ class ReplOptions:
     router: Router | None = None
     budget: Budget | None = None
     permission_bridge: PermissionBridge | None = None
+    agent_tree: AgentTree | None = None
 
 
 # TODO(1.6): The REPL.

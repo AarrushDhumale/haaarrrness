@@ -474,6 +474,7 @@ async def main(argv: list[str]) -> int:
             callbacks=callbacks,
             hooks=hooks,
         )
+        subagent_tree = AgentTree()
         if state.mode == "code":
             tier_providers: dict[str, tuple[Provider, str]] | None = None
             if router is not None and cfg.local.model:
@@ -481,7 +482,6 @@ async def main(argv: list[str]) -> int:
                     "local": (cast(Provider, provider), cfg.local.model),
                     "remote": (cast(Provider, provider), model),
                 }
-            subagent_tree = AgentTree()
             runner = SubagentRunner(agent, subagent_tree, tracer, tier_providers)
             registry.register(TaskTool(runner, SpawnState()))
             agent.tools = registry
@@ -617,6 +617,7 @@ async def main(argv: list[str]) -> int:
             router=router,
             budget=budget,
             permission_bridge=permission_bridge,
+            agent_tree=subagent_tree,
         )
         if use_tui:
             from haaarrr.ui.tui import run_tui

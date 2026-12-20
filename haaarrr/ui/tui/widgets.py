@@ -177,13 +177,7 @@ class StatusBar(Static):
         ]
         if controller.busy:
             first.insert(0, "BUSY")
-        second = [f"{usage.input_tokens} in", f"{usage.output_tokens} out"]
-        if usage.cache_read_tokens:
-            second.insert(1, f"{usage.cache_read_tokens} cached")
-        if usage.cost_usd is not None:
-            second.append(f"${usage.cost_usd:.4f}")
-        if budget is not None and budget.max_cost_usd is not None:
-            second.append(f"limit ${budget.max_cost_usd:.2f}")
+        second: list[str] = []
         if controller.router is not None and controller.router.local_model:
             availability = "on" if controller.router.local_available else "off"
             second.append(f"local:{controller.router.local_model} ({availability})")
@@ -194,7 +188,10 @@ class StatusBar(Static):
             second.append("git-checkpoints")
         if state is not None and state.pending_attachments:
             second.append(f"attachments:{len(state.pending_attachments)}")
-        self.status_text = "  ·  ".join(first) + "\n" + "  ·  ".join(second)
+        if second:
+            self.status_text = "  ·  ".join(first) + "\n" + "  ·  ".join(second)
+        else:
+            self.status_text = "  ·  ".join(first)
         self.update(Text(self.status_text))
 
 

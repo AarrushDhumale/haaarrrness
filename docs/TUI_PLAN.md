@@ -1,6 +1,6 @@
 # TUI
 
-Status: **core TUI implemented.** The Textual app lives in `haaarrr/ui/tui/`, has 8 pilot tests in `tests/test_tui.py`, and launches by default on a TTY (`--tui` forces it, `--plain` keeps the ANSI REPL). The original design plan is kept below for reference; remaining ideas are listed at the bottom.
+Status: **core TUI implemented.** The Textual app lives in `haaarrr/ui/tui/`, has 9 pilot tests in `tests/test_tui.py`, and launches by default on a TTY (`--tui` forces it, `--plain` keeps the ANSI REPL). The original design plan is kept below for reference; remaining ideas are listed at the bottom.
 
 ## Recommendation
 
@@ -8,36 +8,43 @@ Use **Textual** (same Rich ecosystem, async-native, testable with `App.run_test(
 
 ## Implemented
 
-- App shell: header, scrollable transcript, multiline composer, two-line status bar, footer.
+- App shell: header, main chat column (scrollable transcript + multiline composer), right sidebar with three vertical panels (**Files**, **Usage**, **Activity**), compact status bar, footer.
 - Streaming transcript: markdown assistant replies, dim collapsible-style thinking text, user/system/error cards.
 - Tool cards: running/done/error state, `describe_tool_call` descriptions, `summarize_result` summaries, short result preview, edit/write diff preview.
 - Permission modal: `y` allow once, `a` always allow (persisted through existing approval store), `n`/Esc deny; wired through `PermissionBridge` into `LeveledChecker`.
 - Composer keys/history: Enter send, Shift+Enter newline, Up/Down input history for single-line text, Ctrl+C abort/clear, Ctrl+D quit.
-- Status bar: model, busy, mode, permissions, workflow, session id, tokens/cache/cost/budget limit, local routing, sandbox, git checkpoints, attachment count.
+- Status bar: model, busy, mode, permissions, workflow, session id, local routing, sandbox, git checkpoints, attachment count (usage/cost moved to sidebar).
+- Sidebar **Files** panel (`panels.py`): bounded project tree (ignored build/dependency/hidden dirs, depth/entry cap) with green `[R]`/`[W]`/`[E]` trace markers for read/write/edit tool calls; tree refreshes after tool completion without cluttering the chat.
+- Sidebar **Usage** panel: input, output, total tokens, cache read, cache write, cost, budget spent/limit or token limit, and estimated context tokens/window percentage.
+- Sidebar **Activity** panel: main agent busy/idle, subagent tree (role/tier/status/cost), active tool names, per-tool usage counts, pending/used/available skills, hooks on/off.
+- `ReplOptions.agent_tree` passes the CLI subagent tree to the TUI; files panel tracks tool call paths and refreshes on tool finish.
 - Slash commands via controller: `/mode`, `/permissions`, `/undo`, `/workflow`, `/skill`, `/attach`, `/detach`, `/compact`, `/clear`, `/sessions`, `/help`, `/exit`.
 - `/help` modal, `/sessions` session picker modal (loads and resumes session history), controller resume support.
 - Turn controller keeps parity with plain REPL: forced workflows, auto compaction, hooks, pending attachments/skills, overflow compact + retry, budget stop, session persistence, abort signal.
 - CLI flags `--tui` / `--plain`; automatic TUI launch on interactive TTY, plain fallback for non-TTY/pipes.
-- 8 Textual `Pilot` tests with FakeProvider, covering boot/status/slash/help, streaming/tool diff cards, permission modal allow/deny/always, checkpoint undo, attachments/skills, workflows/budget, session persistence/resume/picker, Ctrl+C abort and composer history/newline.
-- Existing plain REPL/headless tests remain green (306 total).
+- 9 Textual `Pilot` tests with FakeProvider, covering boot/status/slash/help, streaming/tool diff cards, permission modal allow/deny/always, checkpoint undo, attachments/skills, workflows/budget, session persistence/resume/picker, Ctrl+C abort and composer history/newline.
+- Existing plain REPL/headless tests remain green (307 total).
 
 ## Target layout
 
 ```text
-┌ haaarrr ──────────────────────────────── model · mode · permissions · session ┐
-│ Transcript (scrollable)                                                       │
-│  user bubble                                                                  │
-│  assistant markdown / streaming text / collapsible thinking                   │
-│  tool cards: name, plain-English description, running/done/error, preview     │
-├──────────────────────────────────────────────────────────────────────────────┤
+┌ haaarrr ─────────────────────────────────────────────────────────────────────┐
+│ Transcript (scrollable)                    │ Sidebar (small vertical panels)  │
+│  user bubble                               │ Files                            │
+│  assistant markdown / dim thinking          │  project tree with [R]/[W]/[E]   │
+│  tool cards + diff previews                 │ Usage                            │
+│                                            │  input/output/cache/cost/budget/ │
+│                                            │  context                         │
+│                                            │ Activity                         │
+│                                            │  agents/subagents, tools, skills │
+├────────────────────────────────────────────┴──────────────────────────────────┤
 │ > composer (multiline, history, slash commands, attach)                       │
 ├──────────────────────────────────────────────────────────────────────────────┤
-│ status: model · tokens/cache/cost/budget · mode · permissions · workflow ·    │
-│         sandbox · git/worktree · local routing · attachment count             │
+│ status: model · mode · permissions · workflow · session · routing/sandbox/git  │
 └──────────────────────────────────────────────────────────────────────────────┘
 ```
 
-Modals/side panels for permission approval, session picker, help/keybindings, skill picker, workflow flow chart, and agent tree.
+Modals for permission approval, session picker, and help/keybindings. The sidebar keeps file trace, usage, and activity out of the main conversation thread.
 
 ## Core features
 
@@ -56,10 +63,11 @@ Modals/side panels for permission approval, session picker, help/keybindings, sk
 4. **Composer**
    - Enter sends, Shift+Enter newline, input history, slash command autocomplete
    - Ctrl-C aborts active turn using existing abort signal; Ctrl-D quits
-5. **Status bar**
-   - model/provider, mode, permissions, workflow override, session id
-   - token/cache/cost/budget status
-   - local routing availability/tier, sandbox mode, git worktree/checkpoint state
+5. **Status bar and sidebar**
+   - compact status bar: model/provider, busy, mode, permissions, workflow, session id, local routing, sandbox, git checkpoints, attachments
+   - sidebar **Files**: bounded project tree with read/write/edit trace markers
+   - sidebar **Usage**: input/output/total tokens, cache read/write, cost, budget, estimated context/window
+   - sidebar **Activity**: main agent state, subagent tree, active/used tools, pending/used/available skills, hooks
 6. **Slash commands/sessions**
    - reuse `handle_slash` for `/mode`, `/permissions`, `/undo`, `/workflow`, `/skill`, `/attach`, `/detach`, `/compact`, `/clear`, `/help`, `/exit`
    - session picker using existing `SessionStore.list/load`
@@ -77,14 +85,15 @@ haaarrr/ui/tui/
   __init__.py        # async run_tui(opts: ReplOptions)
   app.py             # TuiApp, messages, workers, permission bridge, keybindings
   widgets.py         # Transcript, UserBlock, SystemBlock, AssistantBlock, ToolCard, StatusBar, Composer
+  panels.py          # FilesPanel (project tree + trace markers), UsagePanel, ActivityPanel
   modals.py          # PermissionModal, SessionPickerModal, HelpModal
   controller.py      # TurnOutcome, TuiController (turn/slash/compaction/session/budget logic)
-tests/test_tui.py    # 8 Textual Pilot tests with FakeProvider
+tests/test_tui.py    # 9 Textual Pilot tests with FakeProvider
 ```
 
 Changes elsewhere:
 - `pyproject.toml`: `textual>=8.0` dependency and `haaarrr.ui.tui` package.
-- `haaarrr/ui/repl.py`: `PermissionBridge` and `ReplOptions.permission_bridge`.
+- `haaarrr/ui/repl.py`: `PermissionBridge`, `ReplOptions.permission_bridge`, `ReplOptions.agent_tree`.
 - `haaarrr/cli.py`: `--tui` / `--plain`; TUI default when interactive TTY; async `run_tui` launch; bridge used for checker prompt in TUI mode.
 - Documentation updated in README/PROGRESS/ARCHITECTURE/DESIGN/CONFIG/ROADMAP.
 

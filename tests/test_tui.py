@@ -6,6 +6,7 @@ from pathlib import Path
 from typing import Any
 
 from haaarrr.agent.loop import AgentOptions, LoopCallbacks
+from haaarrr.agents.tree import AgentTree
 from haaarrr.budget import Budget
 from haaarrr.checkpoints import CheckpointedTool
 from haaarrr.permissions import ApprovalStore, LeveledChecker, PermissionChecker
@@ -18,6 +19,7 @@ from haaarrr.ui.commands import SessionState
 from haaarrr.ui.repl import PermissionBridge, ReplOptions
 from haaarrr.ui.tui.app import TuiApp
 from haaarrr.ui.tui.modals import HelpModal, PermissionModal, SessionPickerModal
+from haaarrr.ui.tui.panels import ActivityPanel, FilesPanel, UsagePanel
 from haaarrr.ui.tui.widgets import AssistantBlock, StatusBar, SystemBlock, ToolCard, UserBlock
 from haaarrr.session.store import SessionStore
 from tests.helpers import FakeProvider, Scripted, reply, temp_dir
@@ -107,7 +109,13 @@ async def submit(app: TuiApp, pilot: Any, text: str) -> None:
 
 async def test_tui_boot_status_slash_commands_and_help() -> None:
     state = SessionState()
-    app = TuiApp(make_options(FakeProvider([]), state=state, session_id="sess-abc"))
+    root = Path(temp_dir())
+    (root / "src").mkdir()
+    (root / "README.md").write_text("# demo\n", encoding="utf-8")
+    (root / "src" / "app.py").write_text("print('hi')\n", encoding="utf-8")
+    app = TuiApp(
+        make_options(FakeProvider([]), cwd=str(root), state=state, session_id="sess-abc")
+    )
     async with app.run_test() as pilot:
         await pilot.pause()
         status = app.query_one(StatusBar).status_text
@@ -116,7 +124,21 @@ async def test_tui_boot_status_slash_commands_and_help() -> None:
         assert "perms: manual" in status
         assert "workflow: auto" in status
         assert "session: sess-abc" in status
+        assert "in" not in status and "cost" not in status
         assert len(app.query(UserBlock)) == 0
+
+        files = app.query_one(FilesPanel).tree_text
+        assert "Files" in files
+        assert "README.md" in files and "src/" in files and "app.py" in files
+        usage = app.query_one(UsagePanel).usage_text
+        assert "Usage" in usage
+        assert "input: 0" in usage and "cache read: 0" in usage
+        assert "budget: no limit" in usage and "context:" in usage
+        activity = app.query_one(ActivityPanel).activity_text
+        assert "Activity" in activity
+        assert "main: idle" in activity and "subagents: none" in activity
+        assert "active: none" in activity and "used: none" in activity
+        assert "Hooks: off" in activity
 
         await submit(app, pilot, "/mode chat")
         await wait_until(app, pilot, lambda: state.mode == "chat")
@@ -146,8 +168,10 @@ async def test_tui_boot_status_slash_commands_and_help() -> None:
 
 async def test_tui_streams_reply_and_renders_tool_card_with_diff() -> None:
     writer = Writer()
+    root = Path(temp_dir())
+    (root / "x.txt").write_text("old", encoding="utf-8")
     provider = FakeProvider([tool_reply(), reply("All done.")])
-    app = TuiApp(make_options(provider, tools=ToolRegistry([writer])))
+    app = TuiApp(make_options(provider, cwd=str(root), tools=ToolRegistry([writer])))
     async with app.run_test() as pilot:
         await pilot.pause()
         await submit(app, pilot, "make a file")
@@ -160,6 +184,11 @@ async def test_tui_streams_reply_and_renders_tool_card_with_diff() -> None:
         assert cards[0].summary == "wrote x.txt"
         assert "+ hi" in cards[0].diff_text
         assert writer.calls == [{"path": "x.txt", "content": "hi"}]
+        assert "x.txt  [W]" in app.query_one(FilesPanel).tree_text
+        activity = app.query_one(ActivityPanel).activity_text
+        assert "used: write_file x1" in activity and "active: none" in activity
+        usage = app.query_one(UsagePanel).usage_text
+        assert "input: 20" in usage and "output: 10" in usage
 
 
 async def test_tui_permission_modal_allow_and_deny_and_always() -> None:
@@ -173,8 +202,10 @@ async def test_tui_permission_modal_allow_and_deny_and_always() -> None:
         await pilot.pause()
         await submit(app, pilot, "write")
         await wait_until(app, pilot, lambda: isinstance(app.screen, PermissionModal))
+        await wait_until(app, pilot, lambda: "active: write_file" in app.activity_panel.activity_text)
         await pilot.press("y")
         await wait_until(app, pilot, lambda: not app.busy and len(writer.calls) == 1)
+        assert "active: none" in app.activity_panel.activity_text
         assert writer.calls[0]["path"] == "x.txt"
 
     # Deny path
@@ -261,6 +292,7 @@ async def test_tui_attachments_and_pending_skill_are_applied() -> None:
         assert "SKILL BODY" in blocks[1]["text"]  # type: ignore[typeddict-item]
         assert "describe this" in blocks[1]["text"]  # type: ignore[typeddict-item]
         assert state.pending_attachments == [] and state.pending_skill is None
+        assert "used: tutor" in app.query_one(ActivityPanel).activity_text
 
 
 async def test_tui_forced_workflow_and_budget_stop() -> None:
@@ -274,7 +306,7 @@ async def test_tui_forced_workflow_and_budget_stop() -> None:
         await wait_until(app, pilot, lambda: not app.busy and len(app.query(AssistantBlock)) == 1)
         assert app.query_one(AssistantBlock).reply_text == "better"
         assert any("Workflow steps: stage 1, stage 2" in b.system_text for b in app.query(SystemBlock))
-        assert "limit $0.01" in app.query_one(StatusBar).status_text
+        assert "budget: $0.0000 / $0.01" in app.query_one(UsagePanel).usage_text
 
     state2 = SessionState()
     provider2 = FakeProvider([reply("expensive", Usage(input_tokens=10, output_tokens=5, cost_usd=0.02))])
@@ -285,7 +317,8 @@ async def test_tui_forced_workflow_and_budget_stop() -> None:
         await submit(app2, pilot, "hi")
         await wait_until(app2, pilot, lambda: not app2.busy and len(app2.query(AssistantBlock)) == 1)
         assert any("Budget stopped:" in b.system_text for b in app2.query(SystemBlock))
-        assert "$0.0200" in app2.query_one(StatusBar).status_text
+        usage2 = app2.query_one(UsagePanel).usage_text
+        assert "cost: $0.0200" in usage2 and "budget: $0.0200 / $0.01" in usage2
 
 
 async def test_tui_sessions_persist_resume_and_picker_modal() -> None:
@@ -324,6 +357,22 @@ async def test_tui_sessions_persist_resume_and_picker_modal() -> None:
         await wait_until(app, pilot, lambda: app.controller.session_id == other.id)
         assert app.controller.history[0]["role"] == "user"
         assert any("Resumed session" in block.system_text for block in app.query(SystemBlock))
+
+
+async def test_tui_activity_panel_shows_subagent_tree() -> None:
+    tree = AgentTree()
+    root = tree.add("main-sub", "lead", "remote")
+    kid = tree.add("find files", "explorer", "local", root)
+    tree.get(kid).status = "done"
+    tree.get(kid).cost_usd = 0.0123
+    opts = make_options(FakeProvider([]))
+    opts.agent_tree = tree
+    app = TuiApp(opts)
+    async with app.run_test() as pilot:
+        await pilot.pause()
+        activity = app.query_one(ActivityPanel).activity_text
+        assert "main-sub [lead/remote] running $0.0000" in activity
+        assert "find files [explorer/local] done $0.0123" in activity
 
 
 async def test_tui_ctrl_c_aborts_active_turn_and_history_keys() -> None:
