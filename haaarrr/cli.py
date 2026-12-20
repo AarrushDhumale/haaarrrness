@@ -13,10 +13,12 @@ import sys
 from dataclasses import dataclass, field
 from datetime import date
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
 from haaarrr.agent.loop import AgentOptions, LoopCallbacks, PermissionGate, run_turn
 from haaarrr.agent.system_prompt import PromptEnv, build_system_prompt, load_project_instructions
+from haaarrr.agents.spawn import SpawnState, SubagentRunner, TaskTool
+from haaarrr.agents.tree import AgentTree
 from haaarrr.app import LiveGate
 from haaarrr.attachments import AttachmentError, build_user_message
 from haaarrr.checkpoints import CheckpointedTool
@@ -345,12 +347,13 @@ async def main(argv: list[str]) -> int:
                 return 1
 
         registry = tools_for_mode(state.mode, full_registry)
+        prompt_tools = [*registry.names(), "task"] if state.mode == "code" else registry.names()
         system = build_system_prompt(
             PromptEnv(
                 cwd=cwd,
                 platform=sys.platform,
                 date=date.today().isoformat(),
-                tool_names=registry.names(),
+                tool_names=prompt_tools,
                 project_instructions=load_project_instructions(cwd),
                 base=mode_prompt(state.mode),
             )
@@ -439,6 +442,17 @@ async def main(argv: list[str]) -> int:
             callbacks=callbacks,
             hooks=hooks,
         )
+        if state.mode == "code":
+            tier_providers: dict[str, tuple[Provider, str]] | None = None
+            if router is not None and cfg.local.model:
+                tier_providers = {
+                    "local": (cast(Provider, provider), cfg.local.model),
+                    "remote": (cast(Provider, provider), model),
+                }
+            subagent_tree = AgentTree()
+            runner = SubagentRunner(agent, subagent_tree, tracer, tier_providers)
+            registry.register(TaskTool(runner, SpawnState()))
+            agent.tools = registry
 
         if args.prompt is not None and state.workflow not in (None, "direct"):
             workflow_name = state.workflow

@@ -83,7 +83,30 @@ class SpawnDecision:
 def decide_spawn(
     task: str, state: SpawnState, est_files: int = 0, independent_parts: int = 1, needs_edit: bool = False
 ) -> SpawnDecision:
-    raise NotImplementedError("TODO(9.1a): decide_spawn")
+    if state.depth >= MAX_DEPTH:
+        return SpawnDecision(False, "depth limit reached")
+    if state.active_children >= MAX_CONCURRENT:
+        return SpawnDecision(False, "too many subagents already running")
+    if state.tokens_left < MIN_CHILD_BUDGET:
+        return SpawnDecision(False, "not enough token budget left")
+    if independent_parts >= 2:
+        role = "worker" if needs_edit else "explorer"
+        return SpawnDecision(
+            True,
+            f"{independent_parts} independent parts can run in parallel",
+            role=role,
+            tools=list(ROLES[role]["tools"]),
+            tier=str(ROLES[role]["tier"]),
+        )
+    if est_files >= MANY_FILES:
+        return SpawnDecision(
+            True,
+            f"reading {est_files} files would flood my context",
+            role="explorer",
+            tools=list(ROLES["explorer"]["tools"]),
+            tier=str(ROLES["explorer"]["tier"]),
+        )
+    return SpawnDecision(False, "small task: doing it directly is cheaper")
 
 
 # TODO(9.1b): A tool registry restricted to `names`.
@@ -91,7 +114,14 @@ def decide_spawn(
 #       NEVER include "task" (no subagents of subagents via the tool; depth is enforced separately).
 # GOTCHA: a child must never get a tool its parent doesn't have. Skip names the parent lacks.
 def scoped_registry(parent: ToolRegistry, names: list[str]) -> ToolRegistry:
-    raise NotImplementedError("TODO(9.1b): scoped_registry")
+    scoped = ToolRegistry()
+    for name in names:
+        if name == "task":
+            continue
+        tool = parent.get(name)
+        if tool is not None:
+            scoped.register(tool)
+    return scoped
 
 
 @dataclass
@@ -124,7 +154,50 @@ class SubagentRunner:
     # HINT: role "worker" must hold self.write_lock for the whole run: `async with self.write_lock:`.
     #       Readers (explorer, reviewer) must NOT take it, so they run in parallel.
     async def run(self, description: str, prompt: str, role: str) -> str:
-        raise NotImplementedError("TODO(9.2a): SubagentRunner.run")
+        spec = ROLES.get(role)
+        if spec is None:
+            raise ToolError(f"Unknown role: {role}")
+        tool_names = [str(name) for name in spec["tools"]]
+        tier = str(spec["tier"])
+        provider = self.parent.provider
+        model = self.parent.model
+        if self.tier_providers is not None and tier in self.tier_providers:
+            provider, model = self.tier_providers[tier]
+        opts = dataclasses.replace(
+            self.parent,
+            provider=provider,
+            model=model,
+            system=str(spec["prompt"]),
+            tools=scoped_registry(self.parent.tools, tool_names),
+            ctx=ToolContext(
+                cwd=self.parent.ctx.cwd,
+                read_files=set(),
+                signal=self.parent.ctx.signal,
+                sandbox=self.parent.ctx.sandbox,
+            ),
+            callbacks=None,
+            max_iterations=20,
+        )
+        node_id = self.tree.add(description, role, tier, self.parent_node)
+        if self.tracer is not None:
+            self.tracer.emit("spawn", f"{role}: {description}")
+
+        history: list[Message] = []
+        if role == "worker":
+            async with self.write_lock:
+                result: TurnResult = await run_turn(history, prompt, opts)
+        else:
+            result = await run_turn(history, prompt, opts)
+
+        node = self.tree.get(node_id)
+        node.status = "failed" if result.stop_reason == "error" else "done"
+        node.cost_usd = result.usage.cost_usd or 0.0
+        if result.stop_reason in ("end_turn", "tool_use"):
+            return text_of(history[-1]) if history else ""
+        message = f"Subagent stopped: {result.stop_reason}"
+        if result.error:
+            message += f": {result.error}"
+        return message
 
 
 class TaskTool:
@@ -159,5 +232,18 @@ class TaskTool:
     # HINT: Otherwise: self.state.active_children += 1; try: return await self.runner.run(...) ;
     #       finally: active_children -= 1. (try/finally so a crash can't leak a slot.)
     async def execute(self, input: dict[str, Any], ctx: ToolContext) -> str:
-        raise NotImplementedError("TODO(9.2b): TaskTool.execute")
+        role = str(input.get("role") or "explorer")
+        description = str(input.get("description") or "")
+        prompt = str(input.get("prompt") or "")
+        if self.state.depth >= MAX_DEPTH:
+            raise ToolError("Spawn refused: depth limit reached")
+        if self.state.active_children >= MAX_CONCURRENT:
+            raise ToolError("Spawn refused: too many subagents already running")
+        if self.state.tokens_left < MIN_CHILD_BUDGET:
+            raise ToolError("Spawn refused: not enough token budget left")
+        self.state.active_children += 1
+        try:
+            return await self.runner.run(description, prompt, role)
+        finally:
+            self.state.active_children -= 1
 
