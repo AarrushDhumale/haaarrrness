@@ -1,4 +1,4 @@
-# Progress log
+# Progress log / session handoff
 
 Last updated: 2026-12-20.
 
@@ -7,10 +7,29 @@ This file records the current state so a new session — human or agent — can 
 ## Where things stand
 
 - **Repo:** `github.com/AarrushDhumale/haaarrrness`, branch `main`.
-- **Stages:** **1–11 are implemented and tested**, plus the **full-screen Textual TUI**.
+- **Latest commit at handoff:** `174b28f` — `Add TUI sidebar panels for files usage and activity`.
+- **Stages:** **1–11 are implemented and tested**, plus the **full-screen Textual TUI** with sidebar panels.
 - **Tests:** **307 of 307 tests pass** (`255` scaffold tests + `43` extension tests + `9` TUI tests).
 - **Type checking:** `mypy haaarrr tests` is clean under strict mode.
 - **Benchmark script:** `.venv/bin/python scripts/benchmark.py` runs offline and reproduces the reference numbers in [BENCHMARKS.md](BENCHMARKS.md).
+- **Local working tree note:** `hello.py` has an uncommitted local edit (test artifact). It is intentionally left alone; check with the user before committing/overwriting it.
+
+### Resume checklist for a new session
+
+```bash
+cd /home/aarrush/personal/projects/haaarrr
+git status --short
+git log --oneline -5
+.venv/bin/pytest -q             # expected: 307 passed
+.venv/bin/mypy haaarrr tests    # expected: clean
+.venv/bin/python -m haaarrr --help
+```
+
+1. Read this file for state/invariants, [CONFIG.md](CONFIG.md) for runtime flags/config formats, and [TUI_PLAN.md](TUI_PLAN.md) for TUI details/follow-ups.
+2. Run the suite/mypy before editing; keep the tests as the specification and preserve the unrelated `hello.py` local change.
+3. Ask the user which open item to take next (see "Still open / possible next work" below) before making broad changes.
+4. Live API testing uses `.env` (gitignored) and cheap models, e.g. `deepseek/deepseek-v4.1-flash` or `anthropic/claude-haiku-5.5`; never commit `.env` or print keys.
+5. After a green change, follow the repo commit convention: one short line, no body/trailers/attribution, then push to `origin main`.
 
 ### Implemented core (Stages 1–11)
 
@@ -92,7 +111,7 @@ cp .env.example .env          # add OPENROUTER_API_KEY or ANTHROPIC_* if needed
 
 - **Stage 15 — server mode / gateway:** not implemented (HTTP/SSE server + clients or chat bot gateway).
 - **Stage 13/14 depth:** MCP currently stdio-only; eval harness has small built-in tasks, not full Terminal-Bench/SWE-bench Docker subsets.
-- **TUI follow-ups:** slash command autocomplete, workflow flow-chart and agent-tree side panels/modals, skill picker modal, richer keyboard navigation/small-terminal polish.
+- **TUI follow-ups:** slash command autocomplete, workflow flow-chart modal/panel, dedicated skill picker modal, richer session-picker/help navigation, small-terminal responsive layout, configurable theme. (Subagent tree and files/usage/activity sidebar panels are implemented.)
 - **Optional enhancements:** session branching/fork/export, full LSP/language-server integration, richer repo map (tree-sitter), provider OAuth/subscription auth, MCP HTTP/SSE transports, docs site/demo GIF.
 - **Housekeeping:** decide whether repo should be public, add `LICENSE` (MIT suggested), add CI workflow running `pytest` + `mypy`, record a demo GIF.
 

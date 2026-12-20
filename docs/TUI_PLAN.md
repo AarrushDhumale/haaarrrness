@@ -111,12 +111,12 @@ Changes elsewhere:
 ## Follow-up ideas (not yet implemented)
 
 - Slash command autocomplete/suggestion bar in the composer.
-- Workflow flow-chart panel/modal using `ui/flow.py` + `WORKFLOW_STEPS`.
-- Agent-tree panel/modal wired to `AgentTree` from CLI subagent runs.
-- Skill picker modal (currently `/skill <name>` and `/help`).
+- Workflow flow-chart modal/panel using `ui/flow.py` + `WORKFLOW_STEPS`.
+- Dedicated skill picker modal (currently `/skill <name>`, `/help`, and Activity panel list skills).
 - More advanced keyboard navigation/search in session picker and help.
-- Small-terminal layout fallback and configurable themes.
-- Optional `--plain`/`--tui` documentation polish and demo GIF.
+- Small-terminal responsive layout fallback and configurable themes.
+- Optional demo GIF.
+- Already implemented: Files/Usage/Activity sidebar panels, subagent tree in Activity panel, permission/help/session modals.
 
 ## Implemented tests
 
