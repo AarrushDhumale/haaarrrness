@@ -135,7 +135,7 @@ Invariants enforced by `run_turn`:
 
 ## Tools
 
-The default set lives in `tools/index.py`: `read_file`, `list_files`, `grep`, `write_file`, `edit_file`, `bash`. The app-level stack adds `task`, `use_skill` and `extract` from later stages.
+The default set lives in `tools/index.py`: `read_file`, `list_files`, `grep`, `repo_map`, `search_symbols`, `write_file`, `edit_file`, `bash`. The CLI/app stack adds `use_skill`, `extract` and (in code mode) `task`; MCP tools from configured servers register as `<server>_<tool>`.
 
 - **Path jail (`tools/paths.py`, 1.5a).** Every path resolves against the resolved project root; escapes (including prefix tricks like `/proj-evil`) raise `ToolError`. Only resolved paths matter — `..foo` is a legal filename.
 - **`read_file` (1.5b).** Line-numbered output (`"{n:>6}\t{line}"`), `offset`/`limit`, a continuation footer, `(empty file)` for empty files, and it records the absolute path in `ctx.read_files`.
@@ -154,22 +154,24 @@ A rule is `{"tool": name | "*", "pattern"?: glob, "decision": "allow" | "ask" | 
 
 - `subject_of(call)` extracts what a pattern matches: the command for `bash`, the path for file tools, the pattern for `grep`, `""` otherwise.
 - `match_pattern(pattern, subject)` is a tiny glob: split on `*`, `re.escape` the other pieces, join with `.*`, and `fullmatch` with `DOTALL`. Only `*` is special; everything else is literal, and the whole subject must match. So `git *` does not match `sudo git push`, and `ls` does not match `ls; rm -rf /`.
-- `evaluate(rules, call)` collects matching rules and applies precedence: **deny > allow > ask**. With no matching rules, read-only tools (`read_file`, `list_files`, `grep`) default to allow and everything else to ask.
-- `PermissionChecker.check` returns immediately for allow/deny; for ask it calls the prompt. Answers: `once` (run this time), `always` (append an exact allow rule for `subject_of(call)`, then run), `deny`. With no prompt function (headless mode) an ask is denied — the safe default.
+- `evaluate(rules, call, policies)` collects matching rules and applies precedence: **deny > allow > ask**. Hard-deny `policies` are checked first and cannot be overridden by allow rules or `yolo`. With no matching rules, read-only tools default to allow and everything else to ask.
+- `PermissionChecker` / `LeveledChecker` return immediately for allow/deny; for ask they first consult optional `PermissionRequest` hooks, then call the prompt. Answers: `once` (run this time), `always` (append an exact allow rule for `subject_of(call)`, persist it via `ApprovalStore` when configured, then run), `deny`. With no prompt function (headless mode) an ask is denied — the safe default.
+- `load_permission_config(path)` reads JSON/JSONC `rules` and `policies`; `ApprovalStore` persists project approvals in `.haaarrr/approvals.json`.
 - `ask_permission` in the REPL prints the formatted call, reads `y/a/n` through `asyncio.to_thread`, and treats EOF as deny.
 
-### Levels, classifier and checkpoints (stage 5)
+### Levels, classifier and checkpoints (stage 5+)
 
 - `Mode` is `code` or `chat`: chat uses a conversation prompt and a read-only tool set; code keeps everything.
-- `classify_command(cmd)` labels a shell command `safe`, `risky` or `unknown` using a read-only allowlist and flags for destructive patterns (`rm`, `sudo`, pipes into shells, redirects, force flags).
-- Permission levels sit on top of the rules: `manual` (default), `auto-safe` (auto-allow edits inside the cwd to files already read, plus shell commands classified safe; everything else still asks), `yolo` (allow everything, but explicit deny rules still win).
-- `CheckpointStore` snapshots a file before write/edit so `/undo` can restore the last change or remove a newly created file. `CheckpointedTool` wraps edit tools to take the snapshot; a failed write leaves no snapshot.
-- Slash commands: `/mode`, `/permissions`, `/undo`, `/workflow`, `/skill`.
+- `classify_command(cmd)` labels a shell command `safe`, `risky` or `unknown` using a read-only allowlist plus destructive checks (`rm`, `sudo`, redirects, backgrounding, command substitution, `git push/reset/clean/--force`, `find -delete/-exec`).
+- Permission levels sit on top of the rules: `manual` (default), `auto-safe` (auto-allow edits inside the cwd to files already read, plus shell commands classified safe; everything else still asks), `yolo` (allow everything, but explicit deny rules and policies still win).
+- `CheckpointStore` snapshots a file before write/edit so `/undo` can restore the last change or remove a newly created file. `CheckpointedTool` wraps edit tools to take the snapshot; a failed write leaves no snapshot. With git backing enabled, `snapshot_all` creates dangling whole-tree git commits and `/undo` falls back to restoring the latest git checkpoint after in-memory snapshots are exhausted; `git_checkpoints.create_worktree` supports isolated worktree runs.
+- `sandbox.py` optionally wraps `bash` in bubblewrap/Docker/Podman; semantics are configured through `ToolContext.sandbox` / `SandboxConfig`.
+- Slash commands: `/mode`, `/permissions`, `/undo`, `/workflow`, `/skill`, `/attach`, `/detach`.
 
 ## Context and sessions (stage 4)
 
 - **Sessions (`session/store.py`, 4.1).** One append-only JSONL file per session under the configured session directory. Line 1 is `{"type":"meta","id","createdAt","cwd","model"}`; messages are `{"type":"message","ts","message"}`; compaction entries store the replacement history. Loading skips corrupt lines and lets the latest compaction replace earlier messages. The CLI exposes `-c` (continue latest) and `-r <id>` (resume specific).
-- **Compaction (`agent/compaction.py`, 4.2).** Truncate or summarize older turns before the context window fills; `should_compact` runs between turns, and stage 10 adds a mid-turn check in `run_turn`.
+- **Compaction (`agent/compaction.py`, 4.2+).** Supports message-count and token-budget splitting (`split_by_tokens`, `keep_recent_tokens`), structured summary prompts, read/modified file tracking, previous-summary carryover, overflow-error detection, and empty-summary protection. The REPL compacts before turns when `should_compact_budget` trips, persists compaction entries, and on context-overflow error compacts and retries once. `agent/context.py` provides stale-result trimming, read dedupe, and a mid-turn threshold helper; `run_turn` sends trimmed/deduped copies of history to providers.
 - **Project instructions (`agent/system_prompt.py`, 4.3).** Loads `AGENTS.md` / `CLAUDE.md` walking up the directory tree from cwd (outermost first, stopping at an optional boundary), wrapped in `<project_instructions>` in the system prompt.
 
 ## Interpretability (stage 6)
@@ -183,7 +185,7 @@ A rule is `{"tool": name | "*", "pattern"?: glob, "decision": "allow" | "ask" | 
 - Config has two tiers: `local` (Ollama's OpenAI-compatible endpoint via `HAAARRR_LOCAL_*`) and `remote` (OpenRouter). `check_local_health` runs at startup; if the local server is down, everything routes remote and the trace says so.
 - `classify_task(text, signals)` chooses a difficulty from heuristics (length, keywords, whether edits or multiple files are involved) and optionally a local-model classifier.
 - `route(task, step_kind)` returns `RouteDecision(tier, model, reason)`.
-- `RoutedProvider` implements the `Provider` protocol: cheap step kinds (titles, summaries, compaction, classification, simple chat) go local; edits and debugging go remote. It escalates local → remote on broken tool JSON, repeated tool errors or max iterations, and records usage and cost per tier.
+- `RoutedProvider` implements the `Provider` protocol: cheap step kinds (titles, summaries, compaction, classification, simple chat) go local; edits and debugging go remote. It escalates local → remote on errors or broken tool JSON and records usage and cost per tier. The CLI checks local health when `HAAARRR_LOCAL_MODEL` is set, wraps remote calls in `RetryingProvider`, and routes REPL compaction through the router so cheap summaries can use local models.
 
 ## Workflows (stage 8)
 
@@ -210,15 +212,28 @@ Six patterns sit on top of `complete()`/`run_turn`, each with a static step grap
 
 - `bench.py`: `CountingProvider` wraps any provider and records requests, input/output tokens and characters sent; `format_table` renders before/after tables.
 - `scripts/benchmark.py`: fixed-fixture scenarios covering parallel reads, context re-sending, and local/remote routing. Current reference numbers are in [BENCHMARKS.md](BENCHMARKS.md).
-- `agent/parallel.py`: consecutive read-only tool calls in one assistant message run with `asyncio.gather`, keeping results in call order.
-- `providers/retry.py`: `is_retryable`, full-jitter `backoff_delay`, and `RetryingProvider`, which retries only errors that arrive before any output has been yielded.
-- `agent/context.py`: `trim_stale_results`, `dedupe_reads`, and `should_compact_mid_turn`.
-- `budget.py`: per-session token/cost budget (`--max-cost`), surfaced in the status line.
+- `agent/parallel.py`: consecutive read-only tool calls in one assistant message run with `asyncio.gather`, keeping results in call order; `run_turn` uses `batch_calls` for batching while preserving callbacks and abort checks.
+- `providers/retry.py`: `is_retryable`, full-jitter `backoff_delay`, and `RetryingProvider`, which retries only errors that arrive before any output has been yielded; the CLI wraps remote providers in it.
+- `agent/context.py`: `trim_stale_results`, `dedupe_reads`, and `should_compact_mid_turn`; trimming/dedupe are applied to request history in `run_turn`.
+- `budget.py`: per-session token/cost budget (`--max-cost` / `HAAARRR_MAX_COST`), updated and enforced in headless CLI and REPL turns.
 
 ## Skills and extraction (stage 11)
 
 - `skills.py`: loads `SKILL.md` files with frontmatter (`name`, `description`, `mode`, `tools`) from built-ins, `~/.haaarrr/skills`, then `.haaarrr/skills`. Only skill names and descriptions enter the system prompt; `UseSkillTool` (or `/skill <name>`) loads the body on demand. The 11 built-in skills live in `haaarrr/skills_builtin/`: `explain-code`, `explain-command`, `fix-bug`, `write-tests`, `code-review`, `refactor-safely`, `commit-message`, `summarize-document`, `extract-structured`, `research-and-answer`, `tutor`.
 - `tools/extract.py`: asks a model for JSON matching a schema, validates the result and retries once with the validation error if needed.
+- CLI/REPL load skills from built-in, `~/.haaarrr/skills`, and `.haaarrr/skills`, register `use_skill` and `extract`, inject mode-filtered skill descriptions into the system prompt, and apply `/skill` bodies to the next user message.
+
+## Extensions beyond the stages
+
+- **Shell sandbox (`sandbox.py`)**: pure argv builders for bubblewrap and Docker/Podman, wrapper selection (`none`/`auto`/explicit), read-only host root + writable project for bwrap, workspace mount and network-off default for containers; explicit unavailable wrappers raise instead of falling back silently.
+- **Git checkpoints/worktrees (`git_checkpoints.py`)**: creates dangling commits of the full working tree using a temporary git index (no branch movement/stash), restores files and removes post-checkpoint additions; worktree creation/removal helpers.
+- **Hooks (`hooks.py`)**: JSON/JSONC hook config with matcher regexes, sequential execution, stdin JSON payloads, timeout handling, exit-code 2/non-zero fail-closed semantics, JSON decisions (`allow`/`ask`/`deny`), `updatedInput` rewriting, and integration into `execute_tool_call`, permission checkers, REPL compaction/session/prompt lifecycle.
+- **MCP (`mcp.py`)**: `McpServerConfig` loader, stdio subprocess client with request id futures/reader/stderr drain tasks, `initialize` handshake, `tools/list`, `tools/call`, `McpTool` content flattening/error handling, and `McpSession` lifecycle managed by the CLI.
+- **Eval/trajectories (`evals.py`)**: built-in isolated tasks/verifiers, async runner injection, temp workspaces, pass/fail/timing/token/cost summaries, JSONL trajectory writer, `python -m haaarrr.evals` runner; CLI `--trajectory` logs messages/events/tool calls/results/traces.
+- **Repo map (`repo_map.py`)**: dependency-free Python AST visitor + conservative regex extractors for JS/TS/Go/Rust/Ruby/shell/Java/C-family, symbol search by substring/kind, caps/ignored directories, exposed as read-only `repo_map` and `search_symbols` tools.
+- **Attachments (`attachments.py`)**: base64 image blocks with media types; local document extraction for plain text/code, HTML parser stripping, PDF via `pdftotext` with stream fallback, DOCX/XLSX/PPTX/ODF via stdlib zip/XML, RTF basic conversion; size/text limits; `build_user_message` combines attachments and prompt. Providers serialize image blocks to OpenRouter data URLs and Anthropic base64 image sources.
+- **JSONC helper (`jsonc.py`)**: comment stripping shared by permission/hook/MCP config loaders.
+- **TUI plan:** [TUI_PLAN.md](TUI_PLAN.md) describes the planned Textual interface; the current UI is `ui/repl.py`.
 
 ## Module map
 
@@ -237,10 +252,11 @@ Six patterns sit on top of `complete()`/`run_turn`, each with a static step grap
 | `haaarrr/agent/compaction.py` | context compaction | 4.2 |
 | `haaarrr/agent/parallel.py` | parallel read-only tool execution | 10.2 |
 | `haaarrr/agent/context.py` | stale trimming, read dedupe, mid-turn compaction | 10.4 |
-| `haaarrr/tools/` | tool registry and the six default tools, `extract` | 1.5, 2.1–2.3, 11.3 |
-| `haaarrr/permissions.py` | rules, matching, checker, permission levels | 2.4, 5.3 |
+| `haaarrr/tools/` | tool registry, default tools (read/list/grep/write/edit/bash/repo_map/search_symbols), `extract` | 1.5, 2.1–2.3, 11.3 |
+| `haaarrr/repo_map.py` | lightweight symbol index + `repo_map`/`search_symbols` tools | extension |
+| `haaarrr/permissions.py` | rules, matching, policies, approvals, checker, permission levels | 2.4, 5.3, extension |
 | `haaarrr/safety.py` | shell-command classification | 5.2 |
-| `haaarrr/checkpoints.py` | snapshots and undo wrapper | 5.4 |
+| `haaarrr/checkpoints.py` | snapshots, git-backed undo fallback, wrapper | 5.4, extension |
 | `haaarrr/modes.py` | code/chat prompts and tool filtering | 5.1 |
 | `haaarrr/session/store.py` | JSONL session persistence | 4.1 |
 | `haaarrr/explain.py` | plain-English descriptions and result summaries | 6.1, 6.2 |
@@ -272,25 +288,33 @@ Six patterns sit on top of `complete()`/`run_turn`, each with a static step grap
 ```
 haaarrr/
   cli.py, __main__.py        entry point, argument parsing, wiring
-  types.py, config.py        messages, usage, env → config
-  providers/                 SSE, OpenRouter, Anthropic, retry
-  agent/                     loop, system prompt, compaction, parallel
+  types.py, config.py, jsonc.py  messages, usage, env → config, JSONC helper
+  providers/                 SSE, OpenRouter, Anthropic, retry provider contract
+  agent/                     loop, system prompt, compaction, parallel, context
   tools/                     file, shell, grep, extract, registry
-  permissions.py, safety.py  rules, levels, command classification
+  repo_map.py                symbol map/search tools
+  permissions.py, safety.py  rules, policies, approvals, levels, shell classification
   checkpoints.py             snapshots and /undo
+  git_checkpoints.py         durable git checkpoints/worktrees
+  sandbox.py                 optional bwrap/Docker/Podman bash wrapper
+  hooks.py                   lifecycle hook runner
+  mcp.py                     stdio MCP client/tool adapter
+  attachments.py             image/document attachment loader
   session/store.py           JSONL sessions
   routing.py                 local/remote tiers and escalation
   workflows/                 six patterns, base protocol, selector
   agents/                    spawn policy, scoped subagents, tree
   explain.py, trace.py       narration and the event bus
+  evals.py                   eval tasks, trajectories, summaries
+  bench.py, budget.py        efficiency counters/table, cost/token budget
   ui/                        REPL, slash commands, Rich flow/tree
   skills.py                  SKILL.md loader
   skills_builtin/            11 built-in skills
   app.py                     wires stages 5–11 together
 scripts/benchmark.py         efficiency measurement
-docs/                        roadmap, progress, architecture, design, benchmarks
+docs/                        roadmap, progress, architecture, design, benchmarks, config, TUI plan
 tests/                       unit + integration tests, fixtures
-ts/                          TypeScript/Bun template (stages 1–4)
+ts/                          TypeScript/Bun mirror of early stages
 ```
 
 ## Testing and verification
@@ -299,4 +323,6 @@ ts/                          TypeScript/Bun template (stages 1–4)
 - Providers are faked in tests with `FakeProvider`/`EchoProvider` and `httpx.MockTransport`; SSE streams come from recorded fixtures in `tests/fixtures/`. No network or API key is required.
 - `tests/helpers.py` provides `temp_dir`, fixture loaders, chunked byte streams and mock HTTP clients.
 - `mypy --strict` covers both `haaarrr` and `tests` and must stay clean.
-- `tests/test_app.py` checks that `build_stack` wires the stage 5–11 components together once those stages work; the ten or so `test_5_...`/`test_8_...` tests in other files similarly guard later-stage behaviour.
+- Current suite: **298 tests pass** (255 scaffold tests + 43 extension tests), including `tests/test_app.py` integration tests for `build_stack` wiring stages 5–11.
+- `scripts/benchmark.py` runs offline; `python -m haaarrr.evals` can run live/cheap-model tasks with JSONL trajectories.
+- `tests/test_*.py` covers every stage plus `*advanced`, `sandbox`, `git_checkpoints`, `hooks`, `mcp`, `evals`, `repo_map`, and `multimodal`.

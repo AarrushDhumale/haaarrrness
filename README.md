@@ -2,27 +2,29 @@
 
 A small coding agent for the terminal, built from scratch in Python.
 
-This repo is a hands-on way to learn how AI coding agents work. You start with a tiny agent loop and grow it, stage by stage, into a harness with tools, permissions, undo checkpoints, context compaction, local-model routing, workflows, subagents and skills. Every piece is small and typed, and every exercise comes with hints and tests that run offline.
+This repo started as a hands-on way to learn how AI coding agents work: a tiny agent loop grown stage by stage into a harness with tools, permissions, undo checkpoints, context compaction, local-model routing, workflows, subagents and skills. Every piece is small and typed, and the test suite runs offline.
 
-> **Where things stand:** Stages 1–11 are implemented and all **298 tests pass**. Additional high-priority extensions include token-budget compaction, persistent permission rules/policies/approvals, optional OS shell sandboxing (`bwrap`/Docker/Podman), git checkpoints and worktrees, MCP stdio tools, hooks, the eval/trajectory harness, a lightweight repo map/symbol search, and multimodal image/document attachments. See [docs/PROGRESS.md](docs/PROGRESS.md) for details.
+> **Where things stand:** Stages 1–11 are implemented and all **298 tests pass** (`mypy` strict clean). On top of the core stages, the repo includes token-budget compaction, persistent permissions/policies/approvals, optional shell sandboxing (`bwrap`/Docker/Podman), git checkpoints and worktrees, MCP stdio tools, lifecycle hooks, an eval/trajectory harness, a lightweight repo map/symbol search, and multimodal image/document attachments. A full-screen TUI is planned in [docs/TUI_PLAN.md](docs/TUI_PLAN.md) but not implemented yet. See [docs/PROGRESS.md](docs/PROGRESS.md) for the exact state.
 
-## What you end up with
+## What you get
 
 An agent you can talk to in your terminal:
 
 ```bash
-python -m haaarrr
+.venv/bin/python -m haaarrr -m deepseek/deepseek-v4.1-flash
 > find why the truncation test is failing and fix it
 ```
 
 Under the hood it:
 
-- streams replies from an LLM over plain HTTP (OpenRouter, or a local Ollama model)
-- reads, searches, writes and edits files, and runs shell commands
-- asks before doing anything risky, and can undo edits
-- remembers conversations, compacts long ones, and keeps its context tidy
-- explains what it is doing in plain English
-- picks a workflow or spins up a helper agent when a task calls for it
+- streams replies from an LLM over plain HTTP (OpenRouter, native Anthropic Messages, or a local Ollama-compatible model)
+- reads, searches, maps symbols, writes and edits files, and runs shell commands
+- asks before doing risky things, supports permission rules/policies/levels, and can undo edits (in-memory and optionally git-backed)
+- remembers conversations as JSONL sessions, compacts long ones, and trims/dedupes repeated context
+- narrates actions in plain English with `--explain` and optional trace/trajectory logs
+- routes easy/cheap steps to a local model when configured and escalates failures to remote
+- picks or runs six workflows, spawns scoped subagents, and loads skills on demand
+- connects to local MCP servers, runs lifecycle hooks, and accepts images/PDF/DOCX/XLSX/PPTX/ODF/HTML/text attachments
 
 There is no agent framework in the middle — just a few thousand lines of Python you can read end to end.
 
@@ -34,77 +36,126 @@ There is no agent framework in the middle — just a few thousand lines of Pytho
     ▼
  CLI / REPL  ──►  agent loop  ──►  model provider  ──►  LLM API
                         │                 │
-                        │                 └── streams text and tool calls
+                        │                 └── streams text, reasoning, tool calls
                         ▼
-                     tools  ──►  read / search / edit / write / bash
-                        │
+                     tools  ──►  read / list / grep / repo_map / search_symbols
+                        │         write / edit / bash (optional sandbox) / extract / skills
                         ▼
-            permissions · checkpoints · context
+            permissions · checkpoints · hooks · MCP · context · budget · trace
 ```
 
-The **loop** sends the conversation and the available tools to a model. When the model asks for a tool, the loop runs it, adds the result back to the conversation and asks again — until the model answers without needing another tool. Everything else (permissions, undo, compaction, routing, workflows) hangs off that core.
+The **loop** sends the conversation and available tools to a model. When the model asks for a tool, the loop runs it (read-only calls in parallel when safe), adds the results back and repeats — until the model answers without another tool. Everything else hangs off that core.
 
 For the detailed pipeline, contracts and module map, see [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
 
 ## Getting started
 
-Requires Python 3.11+, git, and optionally ripgrep (`sudo apt install ripgrep`) for the search tool.
+Requires Python 3.11+, git, and optionally ripgrep (`sudo apt install ripgrep`) for the `grep` tool. Optional sandbox wrappers: `bwrap`, Docker or Podman. Optional PDF helper: `pdftotext` (a basic fallback exists).
 
 ```bash
+cd /home/aarrush/personal/projects/haaarrr
 python3 -m venv .venv
 .venv/bin/pip install -e ".[dev]"
 cp .env.example .env      # then add OPENROUTER_API_KEY from openrouter.ai/keys
+chmod 600 .env
 ```
 
 Then:
 
 ```bash
-# Run the whole suite (currently 298 passing)
+# Run the whole suite (298 passing, offline — no API key needed)
 .venv/bin/pytest -q
 
-# Run one exercise's tests
+# Run one section's tests
 .venv/bin/pytest -k "1_2a"
 
-# Type-check
+# Type-check (strict)
 .venv/bin/mypy haaarrr tests
+
+# Offline efficiency benchmark
+.venv/bin/python scripts/benchmark.py
 
 # Try the CLI
 .venv/bin/python -m haaarrr --help
-.venv/bin/python -m haaarrr -p "explain what scripts/benchmark.py does"
-.venv/bin/python -m haaarrr
+.venv/bin/python -m haaarrr -m deepseek/deepseek-v4.1-flash \
+  -p "explain what scripts/benchmark.py does"
+.venv/bin/python -m haaarrr -m deepseek/deepseek-v4.1-flash
 ```
 
-The tests for stages 1–2 use recorded streams and fake providers, so they run offline — no API key or credits needed while you work through them. A key is only needed for live model calls.
+Tests use recorded SSE fixtures, `FakeProvider`/`EchoProvider` and `httpx.MockTransport`, so they run offline. A key is only needed for live model calls.
 
-## How to work through it
+## Usage at a glance
 
-1. Open [docs/ROADMAP.md](docs/ROADMAP.md) and pick the next unfinished step, for example `3.1`.
-2. Open the file and read the `HINT` / `GOTCHA` / `READ` comments. Hints get more specific further down; stop reading once you have the idea.
-3. Implement it and run its tests: `.venv/bin/pytest -k "3_1"`.
-4. Repeat. `grep -rn "TODO(" haaarrr` lists everything still to do.
+### Interactive REPL
 
-The tests are the specification: each is named after its step and uses fixtures and fake providers, so the feedback is immediate and deterministic.
+```bash
+.venv/bin/python -m haaarrr -m deepseek/deepseek-v4.1-flash
+```
+
+Useful slash commands:
+
+```text
+/help
+/clear
+/compact
+/mode code|chat
+/permissions manual|auto-safe|yolo
+/undo
+/workflow auto|<name>
+/skill <name>
+/attach <path>
+/detach
+/exit
+```
+
+### Headless and JSON
+
+```bash
+# Read-only smoke test
+.venv/bin/python -m haaarrr -m anthropic/claude-haiku-5.5 \
+  -p "Read README.md and list the tools in one line"
+
+# Write/bash with sandbox, JSON result and trajectory
+.venv/bin/python -m haaarrr -m deepseek/deepseek-v4.1-flash \
+  --yolo --sandbox bwrap --json --trajectory /tmp/opencode/run.jsonl \
+  -p "Create hello.py that prints hi, run it, and reply with the output"
+```
+
+Key flags: `--mode`, `--permissions`, `--yolo`, `--sandbox`, `--hooks`, `--mcp-config`, `--git-checkpoints`, `--worktree`, `--attach`, `--trajectory`, `--explain`, `--max-cost`, `--workflow`, `--provider`, `-c`, `-r`, `--json`.
+
+Full configuration schemas and examples for permissions, hooks, MCP, sandbox, attachments and evals live in [docs/CONFIG.md](docs/CONFIG.md).
+
+### Evals
+
+```bash
+.venv/bin/python -m haaarrr.evals \
+  --model deepseek/deepseek-v4.1-flash \
+  --output /tmp/opencode/eval-runs
+```
+
+Runs built-in isolated tasks (`read_and_answer`, `create_script`, `fix_bug`, `edit_readme`), records pass/fail, tokens/cost/timing and JSONL trajectories.
 
 ## What is in the project
 
-- **Agent loop** — streaming responses, tool calls, stopping rules, interrupts
-- **Providers** — hand-written SSE parsing, OpenRouter and Anthropic adapters, retries
-- **Tools** — reading, listing, searching, writing and editing files, plus bash
-- **Safety** — a path jail, permission rules and levels, command classification, undo checkpoints
-- **Context** — JSONL sessions, resume, compaction, stale-result trimming, cost budgets
-- **Control** — chat/code modes, local-vs-remote routing, six workflows, subagents, 11 built-in skills
-
-The stage-by-stage breakdown, test counts and current status live in [docs/ROADMAP.md](docs/ROADMAP.md) and [docs/PROGRESS.md](docs/PROGRESS.md).
+- **Agent loop** — streaming responses, parallel read-only tool batches, stopping rules, interrupts, hooks
+- **Providers** — hand-written SSE parsing, OpenRouter and native Anthropic adapters, retries, prompt caching, reasoning round-trip
+- **Tools** — `read_file`, `list_files`, `grep`, `repo_map`, `search_symbols`, `write_file`, `edit_file`, `bash`, optional `extract`, `use_skill`, `task`, MCP tools
+- **Safety** — path jail, permission rules/policies/levels, saved approvals, shell classifier, checkpoint/`/undo`, optional `bwrap`/Docker/Podman shell sandbox
+- **Context** — JSONL sessions/resume, token-budget structured compaction, overflow recovery, stale-result trimming, read dedupe, token/cost budgets
+- **Control** — code/chat modes, local-vs-remote routing with escalation, six workflows + selector, scoped subagents/agent tree, 11 built-in skills
+- **Integrations** — stdio MCP client, lifecycle hooks, multimodal attachments, trajectory logs, eval harness, git checkpoints/worktrees
 
 ## Documentation
 
 | Doc | What it covers |
 |---|---|
-| [docs/ROADMAP.md](docs/ROADMAP.md) | All 11 stages, what each teaches, and the reading list |
-| [docs/PROGRESS.md](docs/PROGRESS.md) | What is implemented right now and what comes next |
-| [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) | Internal design: pipeline, protocols, module map, stage subsystems |
-| [docs/DESIGN.md](docs/DESIGN.md) | Why the harness is built this way: edit format, permissions, compaction, routing |
+| [docs/ROADMAP.md](docs/ROADMAP.md) | All stages, reading list, and current status of each stage |
+| [docs/PROGRESS.md](docs/PROGRESS.md) | What is implemented right now, test layout, invariants, and next work |
+| [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) | Internal design: pipeline, contracts, module map, subsystems |
+| [docs/DESIGN.md](docs/DESIGN.md) | Why the harness is built this way: edit format, permissions, compaction, routing, extensions |
 | [docs/BENCHMARKS.md](docs/BENCHMARKS.md) | How the efficiency work is measured and the reference numbers |
+| [docs/CONFIG.md](docs/CONFIG.md) | CLI flags, `.env` settings, permissions/hooks/MCP files, sandbox, attachments, evals |
+| [docs/TUI_PLAN.md](docs/TUI_PLAN.md) | Planned full-screen Textual TUI architecture and phases |
 
 ## Reading
 

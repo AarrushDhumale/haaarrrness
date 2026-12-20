@@ -41,10 +41,12 @@ An SDK hides all of that behind an iterator. Doing it by hand makes the retry la
 
 1. **Rules and permission levels** decide *whether* a call runs.
    - Rules are `{tool, pattern?, decision}` with deny > allow > ask precedence. A deny rule can never be overridden by an allow.
-   - Defaults are conservative: read-only tools (`read_file`, `list_files`, `grep`) allowed, everything else asks.
-   - Levels (stage 5) are `manual` (ask for everything non-read-only), `auto-safe` (auto-allow edits to files already read and commands classified safe) and `yolo`. Explicit deny rules still win even under `yolo`.
-   - Headless mode has no prompt function, so "ask" becomes "deny". If nobody can answer, the agent doesn't act.
-2. **Checkpoints** decide whether you can take it back. Files are snapshotted before `write_file`/`edit_file`, and `/undo` restores the last change or removes a newly created file. A failed write leaves no snapshot.
+   - Defaults are conservative: read-only tools allowed, everything else asks.
+   - Permission levels are `manual` (ask for everything non-read-only), `auto-safe` (auto-allow edits to files already read and commands classified safe) and `yolo`. Deny rules and hard-deny policies always win, even under `yolo`.
+   - Project rules/policies live in JSON/JSONC config; “always” approvals persist to a project approvals file but can never override a hard-deny policy.
+   - `PermissionRequest` hooks can also allow/deny before prompting; headless mode has no prompt function, so "ask" becomes "deny".
+2. **Checkpoints** decide whether you can take it back. Files are snapshotted before `write_file`/`edit_file`, and `/undo` restores the last change or removes a newly created file. A failed write leaves no snapshot. Optional git-backed checkpoints store dangling whole-tree commits without moving HEAD, and `--worktree` runs in a separate checkout.
+3. **Shell risk** is classified separately (read-only allowlist vs risky operations/redirections/expansion) for `auto-safe`; an optional OS sandbox (`bwrap`, Docker, Podman) can confine `bash` itself when stronger isolation is wanted.
 
 **Why.** Handing an LLM a shell is only reasonable if mistakes are bounded and reversible. Auto-approval is justified by *reversibility*, not by trusting the model: a bad edit to a file you can restore is a different risk from an unreviewed `rm -rf`.
 
@@ -68,8 +70,9 @@ An SDK hides all of that behind an iterator. Doing it by hand makes the retry la
 **Choice.** Context growth is managed in layers:
 
 - Tool outputs are capped immediately: `truncate_middle` keeps the head and tail of long bash/grep output with a `... [N characters truncated] ...` marker.
-- Old tool results are shortened before they are re-sent, and repeated `read_file` of an unchanged file is deduped to a reference (stage 10.4).
-- Compaction runs when history approaches the window limit: older turns are truncated or summarized, and the replacement history is persisted in the session file. Stage 10 adds a mid-turn check so one long tool-heavy turn cannot overflow before the next turn starts.
+- Old tool results are shortened before they are re-sent, and repeated `read_file` of an unchanged file is deduped to a reference; `run_turn` sends trimmed/deduped copies while keeping persisted history intact.
+- Compaction runs between turns when estimated tokens exceed `context_window - reserve_tokens`: older user turns are summarized into a structured Markdown summary (goal/progress/decisions/next steps/critical context, plus read/modified files), recent turns are kept nearly verbatim, and the replacement history is persisted. Repeated compactions carry the previous summary forward; an overflow error triggers a compact-and-retry in the REPL.
+- A mid-turn threshold helper exists and old results/reads are trimmed, but automatic model-summarization compaction is not invoked inside a single `run_turn` yet.
 - Sessions are append-only JSONL so compaction is recorded as a new entry rather than rewriting history.
 
 **Why.** Context is the scarce resource: every iteration re-sends the whole conversation. Cutting the middle of a long command's output keeps the command at the start and the error at the end, which are the parts that matter. Summarizing old turns preserves intent while dropping bulk. And because compaction is recorded, resuming a session loads the compacted view.
@@ -92,10 +95,66 @@ An SDK hides all of that behind an iterator. Doing it by hand makes the retry la
 
 ## 7. Local first, escalate on failure
 
-**Choice.** Stage 7 splits work across two tiers: a local Ollama model (OpenAI-compatible, same adapter with a different `base_url`) for cheap steps — titles, summaries, compaction, classification, simple chat — and the remote API model for edits and debugging. `RoutedProvider` escalates local → remote when the local model errors, emits broken tool JSON, or hits repeated tool errors or max iterations. Usage and cost are recorded per tier.
+**Choice.** Stage 7 splits work across two tiers: a local Ollama model (OpenAI-compatible, same adapter with a different `base_url`) for cheap steps — titles, summaries, compaction, classification, simple chat — and the remote API model for edits and debugging. `RoutedProvider` escalates local → remote when the local model errors or emits broken tool JSON. Usage and cost are recorded per tier; the CLI checks local health when `HAAARRR_LOCAL_MODEL` is set and routes REPL compaction through the router.
 
 **Why.** Most steps in an agent session are not hard, and paying frontier-model prices for them is waste. Escalation makes a weaker local model safe to use: the failure mode is "this step falls back to remote", not "the task fails". Recording usage per tier makes the savings measurable instead of assumed.
 
 **Trade-off.** Two models mean two sets of quirks and a routing decision that can be wrong (a "cheap" step that fails and retries remote costs more than going remote directly). That is why the benchmark measures remote steps rather than assuming a win.
 
 **Compare next.** Ollama's OpenAI compatibility docs, and the benchmark numbers in [BENCHMARKS.md](BENCHMARKS.md).
+
+## 8. Optional sandbox over a path jail
+
+**Choice.** The file tools always resolve paths inside the project root (`resolve_in_cwd`), but `bash` is a real shell, so a path jail cannot contain it. When requested, `sandbox.py` wraps `bash` in bubblewrap/Docker/Podman with only the project writable and network disabled by default; explicit wrappers fail closed if unavailable.
+
+**Why.** Permissions and checkpoints reduce accidental mistakes; OS isolation reduces the blast radius of a malicious or badly prompted command. Making it optional keeps the default workflow dependency-free.
+
+**Trade-off.** Sandboxes add platform dependencies and can break commands needing system tools, home caches or network; container images and mounts need configuration. This is separate from approval flow, not a replacement for asking before risky calls.
+
+## 9. Git-backed checkpoints and worktrees
+
+**Choice.** Keep fast in-memory snapshots for write/edit undo, and optionally create dangling whole-tree git commits using a temporary index (without moving HEAD or stashing). For isolated attempts, `--worktree` creates a separate git worktree/branch.
+
+**Why.** In-memory snapshots disappear on crash and cannot see shell edits. Git commit objects are durable and inspectable with normal git tools; worktrees make experiments safe to discard without touching the main checkout.
+
+**Trade-off.** Git checkpoints capture the whole worktree, including untracked non-ignored files, and restoration removes files added after the checkpoint; ignored files and external side effects are outside the snapshot. Repos need at least one commit for worktree mode.
+
+## 10. Extensibility through MCP and lifecycle hooks
+
+**Choice.** Add a minimal stdio MCP client (`tools/list`, `tools/call`) and a configurable hook runner for tool, permission, session, prompt, and compaction events. Hook scripts receive JSON on stdin, use exit codes/JSON for decisions, and can rewrite tool input; hook events are integrated in the loop/permission/REPL paths rather than bolted onto a UI.
+
+**Why.** MCP gives access to external tools without changing the core loop; hooks let users add deterministic policy/logging/automation. Both are small surfaces compared with a full plugin runtime and fit the teaching-oriented codebase.
+
+**Trade-off.** MCP stdio only (no HTTP/SSE/OAuth/resources yet); hooks execute arbitrary local scripts and are trusted code, so failures fail closed and timeouts are enforced. A full plugin API remains future work.
+
+## 11. Multimodal attachments as provider blocks
+
+**Choice.** Images become internal `ImageBlock`s with base64 data and media type; documents are extracted locally to structured text blocks with a `<document>` wrapper. OpenRouter maps images to `image_url` data URLs and Anthropic maps them to native base64 image source blocks. CLI `--attach` and REPL `/attach` build the same internal message.
+
+**Why.** Keeping one provider-agnostic internal message model means tools, sessions, compaction, and UIs do not need provider-specific attachment logic. Local extraction keeps document handling dependency-free and lets text-only models use PDFs/Office files too.
+
+**Trade-off.** Base64 images inflate session JSONL size and consume context/image tokens (estimated at a fixed allowance in compaction); very large files are capped; PDF/Office extraction is best-effort (no OCR/layout for scanned PDFs). Attachment paths stay inside the project jail.
+
+## 12. Evaluation and trajectories
+
+**Choice.** Provide a small eval runner with isolated workspaces, built-in verifier tasks, JSON summary results, and JSONL trajectories; also let normal CLI runs write `--trajectory` logs and richer `-p --json` output.
+
+**Why.** Without measurements, prompt/tool/context changes are guesses. Trajectory logs make runs inspectable and reusable for debugging or later benchmark harnesses.
+
+**Trade-off.** Built-in tasks are tiny smoke checks, not Terminal-Bench/SWE-bench numbers. Running real benchmark subsets in Docker with reproducible scoring remains future work.
+
+## 13. Dependency-free repo map and symbol search
+
+**Choice.** Build a lightweight symbol index using Python `ast` for `.py` files and conservative line regexes for common languages, exposed as `repo_map` and `search_symbols` tools. No tree-sitter/LSP dependency.
+
+**Why.** Grep alone gives little structural overview on unfamiliar codebases. A tiny symbol index improves navigation at low complexity and works offline; it can be used before/without a full LSP integration.
+
+**Trade-off.** Regex parsers miss some declarations/dynamic code and lack type/reference resolution. A tree-sitter-based map and an LSP client are natural future upgrades.
+
+## 14. Interactive UI progression and planned TUI
+
+**Choice.** Keep the plain ANSI REPL as a stable, dependency-light interface and design a full-screen Textual TUI as the next UI step (see [TUI_PLAN.md](TUI_PLAN.md)).
+
+**Why.** The engine is already callback/trace-driven; a TUI can reuse `LoopCallbacks`, permission gates, slash commands, sessions, workflows, and budget state without touching core logic. Textual matches the Rich ecosystem and supports async workers/modals and pilot tests.
+
+**Trade-off.** Adds a dependency (`textual`) and async worker/modal complexity; keeping `--plain` fallback avoids breaking scripts/pipes and preserves current behavior. Not implemented yet.

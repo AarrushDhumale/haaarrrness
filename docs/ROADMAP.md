@@ -1,10 +1,18 @@
 # haaarrr roadmap
 
 Each stage lists what to read first, the `TODO(x.y)` ids to fill in, and a "done when" check.
-Find what's left with `grep -rn "TODO(" haaarrr` (or `grep -rn "TODO(2\." haaarrr` for one stage).
 Run one step's tests with `.venv/bin/pytest -k "2_1"` (test names look like `test_2_1a_...`).
 
-Work in order. Stages 1–4 are scaffolded. When you reach stages 5–8, ask for their scaffolds.
+## Current status (2026-12-20)
+
+- **Stages 1–11: implemented and tested.** Full suite: **298 passed**, `mypy` strict clean.
+- **High-priority extensions:** token-budget structured compaction, persistent permission rules/policies/approvals, optional shell sandbox (`bwrap`/Docker/Podman), git checkpoints/worktrees, MCP stdio client, lifecycle hooks, eval/trajectory harness, repo map/symbol search, multimodal image/document attachments. See [PROGRESS.md](PROGRESS.md) and [CONFIG.md](CONFIG.md).
+- **Stage 12 (full-screen TUI): planned, not implemented yet.** See [TUI_PLAN.md](TUI_PLAN.md).
+- **Stage 13 (MCP/hooks): implemented** as stdio MCP client + core hook events integrated with tools/permissions/REPL.
+- **Stage 14 (evals): implemented as a small harness** (`python -m haaarrr.evals` with isolated tasks, trajectories and JSON results); full Terminal-Bench/SWE-bench Docker subsets remain future work.
+- **Stage 15 (server/gateway): not implemented.**
+
+The sections below remain useful as the curriculum/reading guide and explain what each stage teaches. Test names still map to stage IDs.
 
 ---
 
@@ -19,7 +27,7 @@ Read these before writing any code:
 
 Read the given files in this order: `haaarrr/types.py` → `haaarrr/providers/provider.py` → `haaarrr/tools/tool.py` → `haaarrr/agent/loop.py`.
 
-## Stage 1: the minimal loop
+## Stage 1: the minimal loop — implemented
 
 | id | file | what |
 |----|------|------|
@@ -42,7 +50,7 @@ Read first:
 
 **Done when:** `.venv/bin/python -m haaarrr`, then "create hello.py that prints hi and run it", works end to end.
 
-## Stage 2: a real coding agent
+## Stage 2: a real coding agent — implemented
 
 | id | file | what |
 |----|------|------|
@@ -61,7 +69,7 @@ Read first:
 
 **Done when:** you can ask it to "add a --verbose flag to this project and update the tests", and it reads, edits, runs the tests and fixes failures. Ctrl-C stops it cleanly.
 
-## Stage 3: providers and cost
+## Stage 3: providers and cost — implemented
 
 | id | file | what |
 |----|------|------|
@@ -77,7 +85,7 @@ About 3.3: OpenRouter also serves Anthropic's native format at `https://openrout
 
 **Done when:** the second turn of a conversation shows most input tokens as cache reads, the REPL shows what each turn cost, and Claude's reasoning survives across tool calls (watch for errors about missing thinking blocks).
 
-## Stage 4: context management
+## Stage 4: context management — implemented
 
 | id | file | what |
 |----|------|------|
@@ -91,31 +99,31 @@ Read first: Anthropic, "Effective context engineering for AI agents": anthropic.
 
 **Done when:** you can quit, run `haaarrr -c`, and keep going. A long session compacts instead of failing.
 
-## Stage 5: modes and safe autonomy
+## Stage 5: modes and safe autonomy — implemented
 Two modes (`code`, `chat`), three permission levels (`manual` default, `auto-safe`, `yolo`), a shell-command classifier, and checkpoints so `/undo` can revert any edit. Autonomy is only safe when it is reversible: that is the design lesson.
 Read: Claude Code and opencode permission docs; `shlex` in the Python docs.
 
-## Stage 6: interpretability
+## Stage 6: interpretability — implemented
 Turn tool calls into plain English (`describe_tool_call`, `explain_command`, `summarize_result`), put every decision on one `Tracer` event bus, and draw it with Rich (workflow flowchart, agent tree). Run with `--explain` to narrate each step.
 Read: Rich docs (Panel, Tree, Console(record=True)).
 
-## Stage 7: local and API routing
+## Stage 7: local and API routing — implemented
 A `Router` sends cheap steps (titles, summaries, compaction, classification, easy chat) to a local Ollama model and hard work to the API model. `RoutedProvider` escalates to the remote model when the local one errors or emits broken tool JSON. Set `HAAARRR_LOCAL_MODEL` to turn it on.
 Read: Ollama's OpenAI-compatibility docs (the adapter is reused with another `base_url`).
 
-## Stage 8: dynamic workflow selection
+## Stage 8: dynamic workflow selection — implemented
 Six workflows (direct, prompt chain, routing, parallelization, orchestrator-workers, evaluator-optimizer) and a lightweight selector that picks one, with a reason, falling back to heuristics and then `direct`. Start simple; add structure only when the task needs it.
 Read: Anthropic, "Building effective agents" (the source of these patterns).
 
-## Stage 9: agent and subagent spawning
+## Stage 9: agent and subagent spawning — implemented
 A spawn policy (depth, concurrency, per-child budget, writer serialization), a `task` tool that runs a child agent with scoped tools, and an `AgentTree`. Every spawn decision is traced with its reason.
 Read: opencode and pi-mono subagent code; Anthropic's multi-agent research write-up.
 
-## Stage 10: efficiency
+## Stage 10: efficiency — implemented
 Measure first (`scripts/benchmark.py`), then fix: parallel read-only tool calls, retry with jittered backoff, mid-turn compaction check, stale-result trimming, read dedupe, and a cost/token budget (`--max-cost`).
 Read: Anthropic, "Writing effective tools for agents".
 
-## Stage 11: skills, extraction, conversation
+## Stage 11: skills, extraction, conversation — implemented
 SKILL.md loader (descriptions in the prompt, bodies on demand via `use_skill` or `/skill`), eleven built-in skills in `haaarrr/skills_builtin/`, and an `extract` tool that validates structured output against a schema.
 
 ### Efficiency gaps found in stages 1-4 (what stage 10 fixes)
@@ -135,24 +143,25 @@ SKILL.md loader (descriptions in the prompt, bodies on demand via `use_skill` or
 
 These come from fixed fixtures, not real models. Your own run is your resume number; say how it was measured.
 
-## Stage 12: a full-screen TUI (scaffold on request)
+## Stage 12: a full-screen TUI — planned, not implemented
 
-Use Textual or Rich (Python TUI libraries), or keep the plain `input()` REPL and add streaming markdown rendering. Build a diff view for edits and a status line with model, tokens and cost.
+Planned Textual-based interface (adds `textual` dependency on approval): streaming markdown transcript, collapsible thinking, tool cards with diff views, permission modal, composer with history/slash commands, status bar with model/mode/permissions/tokens/cost/budget/sandbox/git state, session picker, workflow/agent-tree panels. The plain ANSI REPL in `haaarrr/ui/repl.py` is the current interactive UI.
+See [TUI_PLAN.md](TUI_PLAN.md) for layout, architecture, phases, and tests.
 For inspiration: opencode's TUI, charmbracelet/crush (Go, Bubble Tea), and pi's `pi-tui`.
 
-## Stage 13: MCP and hooks (scaffold on request)
+## Stage 13: MCP and hooks — implemented (stdio + core events)
 
-- **MCP client**: modelcontextprotocol.io/specification. Start with the stdio transport, `tools/list` and `tools/call`.
-- **Hooks**: user scripts that run before or after tool calls (Claude Code's hooks docs are a good model).
+- **MCP client:** `haaarrr/mcp.py` implements stdio newline-delimited JSON-RPC (`initialize`, `notifications/initialized`, `tools/list`, `tools/call`) and wraps remote tools as `<server>_<tool>`. Configure with `--mcp-config` / `HAAARRR_MCP_CONFIG`.
+- **Hooks:** `haaarrr/hooks.py` runs shell-command hooks for `PreToolUse`, `PostToolUse`, `PermissionRequest`, `PreCompact`, `PostCompact`, `SessionStart`, `SessionEnd`, `UserPromptSubmit`, `Stop`; supports JSON decisions, input rewriting, matcher regexes, timeouts, fail-closed non-zero exits, and chains into loop/permission/REPL flows.
+- **Future:** HTTP/SSE MCP transports, OAuth, MCP resources/prompts, more hook events.
 
-## Stage 14: evals (scaffold on request)
+## Stage 14: evals — small harness implemented; large benchmark runs future
 
-This is what makes the project stand out on a resume: numbers.
-- Make `-p --json` rock solid, then run on **Terminal-Bench** (tbench.ai) or **SWE-bench Lite / Verified** (swebench.com) subsets.
-- Track pass rate, tokens and cost per task, and compare prompt or tool changes against each other.
-- Look at mini-swe-agent's harness for running SWE-bench in Docker.
+- `haaarrr/evals.py` + `python -m haaarrr.evals` run isolated built-in tasks (`read_and_answer`, `create_script`, `fix_bug`, `edit_readme`) with pass/fail verifiers, token/cost/timing summaries, JSON results and per-task JSONL trajectories.
+- CLI `--trajectory <path>` logs messages/events/tool calls/results; `-p --json` is stable and includes usage/cache/cost/iterations/session ID.
+- **Future:** run **Terminal-Bench** (tbench.ai) or **SWE-bench Lite / Verified** (swebench.com) subsets in Docker, compare prompt/tool changes across runs, and publish a reproducible resume number. `mini-swe-agent` is the reference harness.
 
-## Stage 15: server mode / gateway (scaffold on request)
+## Stage 15: server mode / gateway — not implemented
 
 - Split the agent into a server (HTTP + SSE event stream) and clients (TUI, web), the way opencode does.
 - Or put a chat gateway in front of it (Telegram/Discord/Slack bot) the way OpenClaw does.
@@ -193,6 +202,6 @@ This is what makes the project stand out on a resume: numbers.
 
 ## Notes
 
-- **SDK vs raw HTTP.** We use `httpx` and hand-parse SSE so you learn the wire format. In production you'd use an SDK (OpenRouter works with the `openai` package by changing its base URL, or with their own SDK), which handles streaming, retries and tool-call assembly. Once stage 1 works, read how one of them assembles streamed tool calls and compare it with yours.
+- **SDK vs raw HTTP.** We use `httpx` and hand-parse SSE so you learn the wire format. In production you'd use an SDK (OpenRouter works with the `openai` package by changing its base URL, or with their own SDK), which handles streaming, retries and tool-call assembly. Compare the hand-written fragment assembly with how pi/opencode or an SDK does it.
 - **Which model?** Tool use quality varies a lot between models. Develop against a strong one (the default, `anthropic/claude-sonnet-5.5`) so bugs are yours and not the model's. Then try cheaper or free ones and see where they break: that comparison is good stage-7 material.
 - **Server-side features.** The API also offers server-side context management (compaction / context editing) and server tools (web search, code execution). Build your own versions first, then read about the hosted ones and write up the trade-offs. That write-up makes good README material.
