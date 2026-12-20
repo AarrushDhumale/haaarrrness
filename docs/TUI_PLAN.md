@@ -1,10 +1,25 @@
-# TUI plan
+# TUI
 
-Status: **planned, not implemented yet.** The current interactive interface is the plain ANSI REPL in `haaarrr/ui/repl.py`.
+Status: **core TUI implemented.** The Textual app lives in `haaarrr/ui/tui/`, has 8 pilot tests in `tests/test_tui.py`, and launches by default on a TTY (`--tui` forces it, `--plain` keeps the ANSI REPL). The original design plan is kept below for reference; remaining ideas are listed at the bottom.
 
 ## Recommendation
 
-Use **Textual** (same Rich ecosystem, async-native, testable with `App.run_test()` / `Pilot`). This adds one dependency: `textual` in `pyproject.toml` (currently only `httpx` and `rich` are installed).
+Use **Textual** (same Rich ecosystem, async-native, testable with `App.run_test()` / `Pilot`). Implemented with `textual>=8.0` in `pyproject.toml`.
+
+## Implemented
+
+- App shell: header, scrollable transcript, multiline composer, two-line status bar, footer.
+- Streaming transcript: markdown assistant replies, dim collapsible-style thinking text, user/system/error cards.
+- Tool cards: running/done/error state, `describe_tool_call` descriptions, `summarize_result` summaries, short result preview, edit/write diff preview.
+- Permission modal: `y` allow once, `a` always allow (persisted through existing approval store), `n`/Esc deny; wired through `PermissionBridge` into `LeveledChecker`.
+- Composer keys/history: Enter send, Shift+Enter newline, Up/Down input history for single-line text, Ctrl+C abort/clear, Ctrl+D quit.
+- Status bar: model, busy, mode, permissions, workflow, session id, tokens/cache/cost/budget limit, local routing, sandbox, git checkpoints, attachment count.
+- Slash commands via controller: `/mode`, `/permissions`, `/undo`, `/workflow`, `/skill`, `/attach`, `/detach`, `/compact`, `/clear`, `/sessions`, `/help`, `/exit`.
+- `/help` modal, `/sessions` session picker modal (loads and resumes session history), controller resume support.
+- Turn controller keeps parity with plain REPL: forced workflows, auto compaction, hooks, pending attachments/skills, overflow compact + retry, budget stop, session persistence, abort signal.
+- CLI flags `--tui` / `--plain`; automatic TUI launch on interactive TTY, plain fallback for non-TTY/pipes.
+- 8 Textual `Pilot` tests with FakeProvider, covering boot/status/slash/help, streaming/tool diff cards, permission modal allow/deny/always, checkpoint undo, attachments/skills, workflows/budget, session persistence/resume/picker, Ctrl+C abort and composer history/newline.
+- Existing plain REPL/headless tests remain green (306 total).
 
 ## Target layout
 
@@ -55,22 +70,23 @@ Modals/side panels for permission approval, session picker, help/keybindings, sk
 8. **Attachments**
    - pending attachment list before send; build messages with `build_user_message`
 
-## Proposed files
+## Files (implemented)
 
 ```text
 haaarrr/ui/tui/
-  __init__.py        # run_tui(opts: ReplOptions)
-  app.py             # Textual App, layout, workers, keybindings
-  widgets.py         # Transcript, AssistantBlock, ToolCard, DiffView, StatusBar, Composer
-  modals.py          # PermissionModal, SessionPicker, HelpModal, SkillPicker
-  controller.py      # shared turn/slash/compaction/session/budget logic
-tests/test_tui.py    # Textual Pilot tests with FakeProvider
+  __init__.py        # async run_tui(opts: ReplOptions)
+  app.py             # TuiApp, messages, workers, permission bridge, keybindings
+  widgets.py         # Transcript, UserBlock, SystemBlock, AssistantBlock, ToolCard, StatusBar, Composer
+  modals.py          # PermissionModal, SessionPickerModal, HelpModal
+  controller.py      # TurnOutcome, TuiController (turn/slash/compaction/session/budget logic)
+tests/test_tui.py    # 8 Textual Pilot tests with FakeProvider
 ```
 
 Changes elsewhere:
-- `pyproject.toml`: add `textual` dependency.
-- `haaarrr/cli.py`: add `--tui` / `--plain` flags; likely default TUI on TTY with plain REPL fallback when non-TTY, or opt-in `--tui` first.
-- `docs/README/PROGRESS/ARCHITECTURE`: update once implemented.
+- `pyproject.toml`: `textual>=8.0` dependency and `haaarrr.ui.tui` package.
+- `haaarrr/ui/repl.py`: `PermissionBridge` and `ReplOptions.permission_bridge`.
+- `haaarrr/cli.py`: `--tui` / `--plain`; TUI default when interactive TTY; async `run_tui` launch; bridge used for checker prompt in TUI mode.
+- Documentation updated in README/PROGRESS/ARCHITECTURE/DESIGN/CONFIG/ROADMAP.
 
 ## Event integration
 
@@ -83,31 +99,24 @@ Changes elsewhere:
 - Permission callback awaits a future resolved by `PermissionModal`.
 - Cancel/abort reuses existing `asyncio.Event` + `agent.ctx.signal`.
 
-## Implementation phases
+## Follow-up ideas (not yet implemented)
 
-1. **Foundation:** add Textual, create controller + app shell, transcript, composer, status bar, streaming worker, CLI flags, pilot smoke test.
-2. **Safety/interactions:** permission modal queue, Ctrl-C abort, input history, slash commands, attachments/skills, session persistence/resume picker.
-3. **Rich output:** tool cards, diff view, markdown/thinking streaming, budget/routing/sandbox/git status.
-4. **Panels/polish:** session/help/skill modals, workflow/agent-tree modals, resize handling, error banners, docs, live smoke.
+- Slash command autocomplete/suggestion bar in the composer.
+- Workflow flow-chart panel/modal using `ui/flow.py` + `WORKFLOW_STEPS`.
+- Agent-tree panel/modal wired to `AgentTree` from CLI subagent runs.
+- Skill picker modal (currently `/skill <name>` and `/help`).
+- More advanced keyboard navigation/search in session picker and help.
+- Small-terminal layout fallback and configurable themes.
+- Optional `--plain`/`--tui` documentation polish and demo GIF.
 
-## Test plan
+## Implemented tests
 
-Use `App.run_test()` with `FakeProvider`:
-- boot/status values
-- streamed assistant text
-- tool card running → done/error
-- permission allow once / always / deny and approval persistence
-- slash commands/status updates (`/mode`, `/permissions`, `/workflow`, `/skill`)
-- Ctrl-C abort
+`tests/test_tui.py` covers:
+- boot/status values and slash commands/status updates/help modal
+- streamed assistant text and tool card/diff rendering
+- permission allow once / always (approval persisted) / deny
 - `/undo` with checkpointed file write
-- `/attach` pending and message blocks
-- session persistence after turn
-- budget limit warnings/stop
-- keep existing plain REPL tests green; `mypy haaarrr tests` clean.
-
-## Open decisions before implementation
-
-1. Approve adding `textual` dependency.
-2. Default launch: TUI automatically on TTY with `--plain` fallback (recommended) vs opt-in `--tui` first.
-3. First milestone scope: Phase 1–3 together or minimal shell first.
-4. Theme: dark/nord-ish default matching the existing terminal theme.
+- attachments and pending skill applied to message blocks
+- forced workflow output/steps and budget stop warning
+- session persistence, `/sessions` picker resume, history reload
+- Ctrl+C abort of an active turn and composer history/Shift+Enter newline

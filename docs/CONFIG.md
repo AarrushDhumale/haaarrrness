@@ -72,8 +72,12 @@ Run `python -m haaarrr --help` for the live list.
     --explain          print plain-English trace narration to stderr
     --max-cost <usd>   stop when session spend reaches this amount
     --workflow <name>  force a workflow (or auto)
+    --tui              use the full-screen Textual TUI
+    --plain            use the plain ANSI REPL instead of the TUI
 -h, --help             show help
 ```
+
+On an interactive TTY, `python -m haaarrr` launches the Textual TUI by default; `--plain` forces the classic REPL and non-TTY/headless runs never start the TUI. `textual>=8.0` is a runtime dependency.
 
 Examples:
 
@@ -111,8 +115,11 @@ Examples:
 /skill [name]
 /attach <path>
 /detach
+/sessions
 /exit
 ```
+
+TUI-specific keys: Enter sends, Shift+Enter inserts a newline, Up/Down navigates single-line input history, Ctrl+C aborts the active turn (or clears input), Ctrl+D quits, Ctrl+S opens the session picker, `/help` opens the keybinding/command modal. Permission requests open a modal with `y` Allow once, `a` Always allow, `n`/Esc Deny.
 
 `/attach` paths are resolved with the same project path jail as file tools, so files must be inside the current project directory. `/skill <name>` applies the skill body to the next user message.
 

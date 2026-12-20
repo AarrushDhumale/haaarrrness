@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from typing import Any
 
@@ -88,6 +89,18 @@ async def ask_permission(call: ToolUseBlock) -> PromptAnswer:
     return "deny"
 
 
+class PermissionBridge:
+    """Deferred permission callback used when the UI (e.g. TUI) supplies the prompt later."""
+
+    def __init__(self) -> None:
+        self.handler: Callable[[ToolUseBlock], Awaitable[PromptAnswer]] | None = None
+
+    async def __call__(self, call: ToolUseBlock) -> PromptAnswer:
+        if self.handler is None:
+            return "deny"
+        return await self.handler(call)
+
+
 @dataclass
 class ReplOptions:
     agent: AgentOptions
@@ -105,6 +118,7 @@ class ReplOptions:
     previous_summary: str | None = None
     router: Router | None = None
     budget: Budget | None = None
+    permission_bridge: PermissionBridge | None = None
 
 
 # TODO(1.6): The REPL.
@@ -266,9 +280,20 @@ async def start_repl(opts: ReplOptions) -> None:
         if opts.state is not None and opts.state.pending_skill:
             skill = opts.state.skills.get(opts.state.pending_skill)
             if skill is not None:
+                original_line = line
                 line = f"# Skill: {skill.name}\n\n{skill.body}\n\n{line}"
                 if isinstance(turn_input, str):
                     turn_input = line
+                else:
+                    content = turn_input["content"]
+                    if (
+                        content
+                        and content[-1]["type"] == "text"
+                        and content[-1]["text"] == original_line
+                    ):
+                        content[-1] = {"type": "text", "text": line}
+                    else:
+                        content.append({"type": "text", "text": line})
             opts.state.pending_skill = None
 
         if opts.state is not None and opts.state.workflow not in (None, "direct"):

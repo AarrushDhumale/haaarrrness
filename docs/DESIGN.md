@@ -151,10 +151,10 @@ An SDK hides all of that behind an iterator. Doing it by hand makes the retry la
 
 **Trade-off.** Regex parsers miss some declarations/dynamic code and lack type/reference resolution. A tree-sitter-based map and an LSP client are natural future upgrades.
 
-## 14. Interactive UI progression and planned TUI
+## 14. Interactive UI progression and Textual TUI
 
-**Choice.** Keep the plain ANSI REPL as a stable, dependency-light interface and design a full-screen Textual TUI as the next UI step (see [TUI_PLAN.md](TUI_PLAN.md)).
+**Choice.** Keep the plain ANSI REPL as a stable fallback and implemented the full-screen Textual TUI (`haaarrr/ui/tui/`) for interactive terminals. The CLI launches the TUI by default on a TTY; `--plain` forces the REPL and headless/non-TTY runs stay non-TUI.
 
-**Why.** The engine is already callback/trace-driven; a TUI can reuse `LoopCallbacks`, permission gates, slash commands, sessions, workflows, and budget state without touching core logic. Textual matches the Rich ecosystem and supports async workers/modals and pilot tests.
+**Why.** The engine is callback/trace-driven; the TUI reuses `LoopCallbacks`, a shared `TuiController` for turn/slash/compaction/session/budget logic, `PermissionBridge` + a modal for permission prompts, and existing sessions/workflows/attachments/budget state. Textual matches the Rich ecosystem and supports async workers/modals plus fast `Pilot` tests with fake providers.
 
-**Trade-off.** Adds a dependency (`textual`) and async worker/modal complexity; keeping `--plain` fallback avoids breaking scripts/pipes and preserves current behavior. Not implemented yet.
+**Trade-off.** Adds `textual>=8.0` and async worker/modal complexity. Keeping `--plain` fallback avoids breaking scripts/pipes and preserves the original REPL. Follow-up refinement ideas (autocomplete, workflow/agent-tree panels, skill picker, small-terminal polish) remain in [TUI_PLAN.md](TUI_PLAN.md).

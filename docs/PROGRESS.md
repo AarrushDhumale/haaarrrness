@@ -7,8 +7,8 @@ This file records the current state so a new session — human or agent — can 
 ## Where things stand
 
 - **Repo:** `github.com/AarrushDhumale/haaarrrness`, branch `main`.
-- **Stages:** **1–11 are implemented and tested**.
-- **Tests:** **298 of 298 tests pass** (`255` scaffold tests + `43` extension tests).
+- **Stages:** **1–11 are implemented and tested**, plus the **full-screen Textual TUI**.
+- **Tests:** **306 of 306 tests pass** (`255` scaffold tests + `43` extension tests + `8` TUI tests).
 - **Type checking:** `mypy haaarrr tests` is clean under strict mode.
 - **Benchmark script:** `.venv/bin/python scripts/benchmark.py` runs offline and reproduces the reference numbers in [BENCHMARKS.md](BENCHMARKS.md).
 
@@ -39,6 +39,7 @@ This file records the current state so a new session — human or agent — can 
 - **Eval + trajectories:** `haaarrr/evals.py` built-in isolated tasks, result summaries, JSONL trajectories; CLI `--trajectory` and richer `-p --json`.
 - **Repo map / symbol search:** `haaarrr/repo_map.py` with Python AST + regex extraction for common languages, plus `repo_map` and `search_symbols` read-only tools (no new dependencies).
 - **Multimodal attachments:** `ImageBlock` support in OpenRouter/Anthropic adapters; `haaarrr/attachments.py` reads images (png/jpg/gif/webp) and documents (text/code, HTML, PDF, DOCX, XLSX, PPTX, ODT/ODS/ODP, RTF); CLI `--attach` and REPL `/attach`, `/detach`.
+- **Full-screen TUI (`haaarrr/ui/tui/`):** Textual app with scrollable transcript, streaming markdown and dim thinking, tool cards with running/done/error status and edit/write diff previews, permission modal (`y`/`a`/`n`), multiline composer with history, live status bar (model, mode, permissions, workflow, session, tokens/cost/budget, local routing, sandbox, git checkpoints, attachments), slash commands, `/help` modal, `/sessions` picker, Ctrl+C abort, Ctrl+D quit. CLI launches TUI by default on a TTY; `--tui` forces it, `--plain` keeps the ANSI REPL.
 
 ## Test layout
 
@@ -56,14 +57,15 @@ This file records the current state so a new session — human or agent — can 
 | Stage 11 skills/extract | 12 |
 | App integration (`test_app.py`) | 5 |
 | High-priority extensions (`*advanced`, sandbox, git, hooks, mcp, evals, repo_map, multimodal) | 43 |
-| **Total** | **298** |
+| TUI (`test_tui.py`) | 8 |
+| **Total** | **306** |
 
 ## Setup and commands
 
 ```bash
 cd /home/aarrush/personal/projects/haaarrr
 cp .env.example .env          # add OPENROUTER_API_KEY or ANTHROPIC_* if needed
-.venv/bin/pytest -q           # 298 passed
+.venv/bin/pytest -q           # 306 passed
 .venv/bin/mypy haaarrr tests  # strict, clean
 .venv/bin/python scripts/benchmark.py
 .venv/bin/python -m haaarrr --help
@@ -88,9 +90,9 @@ cp .env.example .env          # add OPENROUTER_API_KEY or ANTHROPIC_* if needed
 
 ## Still open / possible next work
 
-- **Stage 12 — full-screen TUI:** planned in [TUI_PLAN.md](TUI_PLAN.md) (Textual dependency would be added on approval); not implemented yet.
 - **Stage 15 — server mode / gateway:** not implemented (HTTP/SSE server + clients or chat bot gateway).
 - **Stage 13/14 depth:** MCP currently stdio-only; eval harness has small built-in tasks, not full Terminal-Bench/SWE-bench Docker subsets.
+- **TUI follow-ups:** slash command autocomplete, workflow flow-chart and agent-tree side panels/modals, skill picker modal, richer keyboard navigation/small-terminal polish.
 - **Optional enhancements:** session branching/fork/export, full LSP/language-server integration, richer repo map (tree-sitter), provider OAuth/subscription auth, MCP HTTP/SSE transports, docs site/demo GIF.
 - **Housekeeping:** decide whether repo should be public, add `LICENSE` (MIT suggested), add CI workflow running `pytest` + `mypy`, record a demo GIF.
 

@@ -4,7 +4,7 @@ A small coding agent for the terminal, built from scratch in Python.
 
 This repo started as a hands-on way to learn how AI coding agents work: a tiny agent loop grown stage by stage into a harness with tools, permissions, undo checkpoints, context compaction, local-model routing, workflows, subagents and skills. Every piece is small and typed, and the test suite runs offline.
 
-> **Where things stand:** Stages 1–11 are implemented and all **298 tests pass** (`mypy` strict clean). On top of the core stages, the repo includes token-budget compaction, persistent permissions/policies/approvals, optional shell sandboxing (`bwrap`/Docker/Podman), git checkpoints and worktrees, MCP stdio tools, lifecycle hooks, an eval/trajectory harness, a lightweight repo map/symbol search, and multimodal image/document attachments. A full-screen TUI is planned in [docs/TUI_PLAN.md](docs/TUI_PLAN.md) but not implemented yet. See [docs/PROGRESS.md](docs/PROGRESS.md) for the exact state.
+> **Where things stand:** Stages 1–11 are implemented plus a full-screen Textual TUI, and all **306 tests pass** (`mypy` strict clean). Beyond the core stages, the repo includes token-budget compaction, persistent permissions/policies/approvals, optional shell sandboxing (`bwrap`/Docker/Podman), git checkpoints and worktrees, MCP stdio tools, lifecycle hooks, an eval/trajectory harness, a lightweight repo map/symbol search, and multimodal image/document attachments. See [docs/PROGRESS.md](docs/PROGRESS.md) for the exact state.
 
 ## What you get
 
@@ -17,6 +17,7 @@ An agent you can talk to in your terminal:
 
 Under the hood it:
 
+- runs as a full-screen TUI on a terminal (streaming transcript, tool cards, diff previews, permission modal, session picker) or the plain ANSI REPL with `--plain`
 - streams replies from an LLM over plain HTTP (OpenRouter, native Anthropic Messages, or a local Ollama-compatible model)
 - reads, searches, maps symbols, writes and edits files, and runs shell commands
 - asks before doing risky things, supports permission rules/policies/levels, and can undo edits (in-memory and optionally git-backed)
@@ -63,7 +64,7 @@ chmod 600 .env
 Then:
 
 ```bash
-# Run the whole suite (298 passing, offline — no API key needed)
+# Run the whole suite (306 passing, offline — no API key needed)
 .venv/bin/pytest -q
 
 # Run one section's tests
@@ -86,10 +87,19 @@ Tests use recorded SSE fixtures, `FakeProvider`/`EchoProvider` and `httpx.MockTr
 
 ## Usage at a glance
 
-### Interactive REPL
+### Interactive TUI (default on a terminal)
 
 ```bash
-.venv/bin/python -m haaarrr -m deepseek/deepseek-v4.1-flash
+.venv/bin/python -m haaarrr -m deepseek/deepseek-v4.1-flash        # launches the Textual TUI on a TTY
+.venv/bin/python -m haaarrr -m deepseek/deepseek-v4.1-flash --plain # plain ANSI REPL
+```
+
+TUI features: scrollable transcript with streaming markdown + dim thinking, tool cards with running/done/error state and edit/write diff previews, permission modal (once/always/deny), multiline composer with input history, live status bar (model/mode/permissions/workflow/session/tokens/cost/budget/sandbox/routing/git/attachments), slash commands, `/help` modal, `/sessions` session picker, Ctrl-C abort, Ctrl-D quit.
+
+### Plain REPL
+
+```bash
+.venv/bin/python -m haaarrr -m deepseek/deepseek-v4.1-flash --plain
 ```
 
 Useful slash commands:
@@ -105,6 +115,7 @@ Useful slash commands:
 /skill <name>
 /attach <path>
 /detach
+/sessions
 /exit
 ```
 
@@ -121,7 +132,7 @@ Useful slash commands:
   -p "Create hello.py that prints hi, run it, and reply with the output"
 ```
 
-Key flags: `--mode`, `--permissions`, `--yolo`, `--sandbox`, `--hooks`, `--mcp-config`, `--git-checkpoints`, `--worktree`, `--attach`, `--trajectory`, `--explain`, `--max-cost`, `--workflow`, `--provider`, `-c`, `-r`, `--json`.
+Key flags: `--tui`, `--plain`, `--mode`, `--permissions`, `--yolo`, `--sandbox`, `--hooks`, `--mcp-config`, `--git-checkpoints`, `--worktree`, `--attach`, `--trajectory`, `--explain`, `--max-cost`, `--workflow`, `--provider`, `-c`, `-r`, `--json`.
 
 Full configuration schemas and examples for permissions, hooks, MCP, sandbox, attachments and evals live in [docs/CONFIG.md](docs/CONFIG.md).
 
@@ -143,6 +154,7 @@ Runs built-in isolated tasks (`read_and_answer`, `create_script`, `fix_bug`, `ed
 - **Safety** — path jail, permission rules/policies/levels, saved approvals, shell classifier, checkpoint/`/undo`, optional `bwrap`/Docker/Podman shell sandbox
 - **Context** — JSONL sessions/resume, token-budget structured compaction, overflow recovery, stale-result trimming, read dedupe, token/cost budgets
 - **Control** — code/chat modes, local-vs-remote routing with escalation, six workflows + selector, scoped subagents/agent tree, 11 built-in skills
+- **UI** — Textual full-screen TUI (streaming transcript, tool cards/diffs, permission modal, session picker, status bar) plus plain ANSI REPL for fallback/scripts
 - **Integrations** — stdio MCP client, lifecycle hooks, multimodal attachments, trajectory logs, eval harness, git checkpoints/worktrees
 
 ## Documentation
@@ -155,7 +167,7 @@ Runs built-in isolated tasks (`read_and_answer`, `create_script`, `fix_bug`, `ed
 | [docs/DESIGN.md](docs/DESIGN.md) | Why the harness is built this way: edit format, permissions, compaction, routing, extensions |
 | [docs/BENCHMARKS.md](docs/BENCHMARKS.md) | How the efficiency work is measured and the reference numbers |
 | [docs/CONFIG.md](docs/CONFIG.md) | CLI flags, `.env` settings, permissions/hooks/MCP files, sandbox, attachments, evals |
-| [docs/TUI_PLAN.md](docs/TUI_PLAN.md) | Planned full-screen Textual TUI architecture and phases |
+| [docs/TUI_PLAN.md](docs/TUI_PLAN.md) | Full-screen Textual TUI architecture, implemented features, and future ideas |
 
 ## Reading
 

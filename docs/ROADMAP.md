@@ -5,9 +5,9 @@ Run one step's tests with `.venv/bin/pytest -k "2_1"` (test names look like `tes
 
 ## Current status (2026-12-20)
 
-- **Stages 1–11: implemented and tested.** Full suite: **298 passed**, `mypy` strict clean.
+- **Stages 1–11 + full-screen TUI: implemented and tested.** Full suite: **306 passed**, `mypy` strict clean.
 - **High-priority extensions:** token-budget structured compaction, persistent permission rules/policies/approvals, optional shell sandbox (`bwrap`/Docker/Podman), git checkpoints/worktrees, MCP stdio client, lifecycle hooks, eval/trajectory harness, repo map/symbol search, multimodal image/document attachments. See [PROGRESS.md](PROGRESS.md) and [CONFIG.md](CONFIG.md).
-- **Stage 12 (full-screen TUI): planned, not implemented yet.** See [TUI_PLAN.md](TUI_PLAN.md).
+- **Stage 12 (full-screen TUI): implemented** with Textual (`haaarrr/ui/tui/`), default on TTY with `--plain` fallback; see [TUI_PLAN.md](TUI_PLAN.md).
 - **Stage 13 (MCP/hooks): implemented** as stdio MCP client + core hook events integrated with tools/permissions/REPL.
 - **Stage 14 (evals): implemented as a small harness** (`python -m haaarrr.evals` with isolated tasks, trajectories and JSON results); full Terminal-Bench/SWE-bench Docker subsets remain future work.
 - **Stage 15 (server/gateway): not implemented.**
@@ -143,11 +143,10 @@ SKILL.md loader (descriptions in the prompt, bodies on demand via `use_skill` or
 
 These come from fixed fixtures, not real models. Your own run is your resume number; say how it was measured.
 
-## Stage 12: a full-screen TUI — planned, not implemented
+## Stage 12: a full-screen TUI — implemented (Textual)
 
-Planned Textual-based interface (adds `textual` dependency on approval): streaming markdown transcript, collapsible thinking, tool cards with diff views, permission modal, composer with history/slash commands, status bar with model/mode/permissions/tokens/cost/budget/sandbox/git state, session picker, workflow/agent-tree panels. The plain ANSI REPL in `haaarrr/ui/repl.py` is the current interactive UI.
-See [TUI_PLAN.md](TUI_PLAN.md) for layout, architecture, phases, and tests.
-For inspiration: opencode's TUI, charmbracelet/crush (Go, Bubble Tea), and pi's `pi-tui`.
+Implemented in `haaarrr/ui/tui/` with `textual>=8.0`: scrollable streaming markdown transcript + dim thinking, tool cards with running/done/error status and edit/write diff previews, permission modal (`y`/`a`/`n`), multiline composer with history/newline, live status bar (model/mode/permissions/workflow/session/tokens/cost/budget/routing/sandbox/git/attachments), slash commands, `/help` modal, `/sessions` picker, Ctrl-C abort, Ctrl-D quit. Launches by default on a TTY; `--plain` keeps the classic ANSI REPL. See [TUI_PLAN.md](TUI_PLAN.md) and `tests/test_tui.py`.
+Future ideas: command autocomplete, workflow flow chart and agent-tree panels, skill picker modal, small-terminal polish. For inspiration: opencode's TUI, charmbracelet/crush (Go, Bubble Tea), and pi's `pi-tui`.
 
 ## Stage 13: MCP and hooks — implemented (stdio + core events)
 

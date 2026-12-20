@@ -49,7 +49,7 @@ from haaarrr.tools.tool import ToolRegistry, new_tool_context
 from haaarrr.trace import TraceEvent, Tracer, tracing_callbacks
 from haaarrr.types import Message, ToolResultBlock, ToolUseBlock, text_of
 from haaarrr.ui.commands import SessionState
-from haaarrr.ui.repl import ReplOptions, ask_permission, start_repl
+from haaarrr.ui.repl import PermissionBridge, ReplOptions, ask_permission, start_repl
 from haaarrr.workflows.base import WORKFLOW_NAMES, WorkflowContext
 from haaarrr.workflows.selector import WorkflowChoice, run_workflow
 
@@ -79,6 +79,8 @@ Options:
       --explain          Narrate every step: what is running, why, and what it means
       --max-cost <usd>   Stop the session when it has spent this much
       --workflow <name>  Force a workflow instead of letting the selector choose
+      --tui              Use the full-screen Textual TUI (default on a TTY)
+      --plain            Use the plain ANSI REPL instead of the TUI
   -h, --help             Show this help
 """
 
@@ -106,6 +108,8 @@ class CliArgs:
     mcp_config: str | None = None
     git_checkpoints: bool = False
     worktree: bool = False
+    tui: bool = False
+    plain: bool = False
 
 
 # TODO(1.1a): Parse argv (WITHOUT the program name) into CliArgs.
@@ -196,6 +200,12 @@ def parse_args(argv: list[str]) -> CliArgs:
         elif arg == "--worktree":
             args.worktree = True
             i += 1
+        elif arg == "--tui":
+            args.tui = True
+            i += 1
+        elif arg == "--plain":
+            args.plain = True
+            i += 1
         elif arg in ("-h", "--help"):
             args.help = True
             i += 1
@@ -249,6 +259,11 @@ async def main(argv: list[str]) -> int:
         )
         local_provider = OpenRouterProvider(base_url=cfg.local.base_url)
         provider = RoutedProvider(router, local_provider, provider, tracer)
+
+    use_tui = args.prompt is None and (
+        args.tui or (not args.plain and sys.stdin.isatty() and sys.stdout.isatty())
+    )
+    permission_bridge: PermissionBridge | None = PermissionBridge() if use_tui else None
 
     cwd = os.getcwd()
     if args.worktree:
@@ -371,11 +386,16 @@ async def main(argv: list[str]) -> int:
         if skills_section:
             system += "\n\n" + skills_section
 
+        checker_prompt = (
+            None
+            if args.prompt is not None
+            else (permission_bridge if use_tui else ask_permission)
+        )
         checker = LeveledChecker(
             state.level,
             ctx,
             rules,
-            prompt=None if args.prompt is not None else ask_permission,
+            prompt=checker_prompt,
             policies=policies,
             approvals=approvals,
             hooks=hooks,
@@ -583,22 +603,27 @@ async def main(argv: list[str]) -> int:
             return 0 if result.error is None and limit_hit is None else 1
 
         state.pending_attachments.extend(args.attach)
-        await start_repl(
-            ReplOptions(
-                agent=agent,
-                history=history,
-                model=model,
-                store=store,
-                session_id=session_id,
-                context_window=cfg.context_window,
-                state=state,
-                reserve_tokens=cfg.reserve_tokens,
-                keep_recent_tokens=cfg.keep_recent_tokens,
-                previous_summary=last_summary,
-                router=router,
-                budget=budget,
-            )
+        repl_options = ReplOptions(
+            agent=agent,
+            history=history,
+            model=model,
+            store=store,
+            session_id=session_id,
+            context_window=cfg.context_window,
+            state=state,
+            reserve_tokens=cfg.reserve_tokens,
+            keep_recent_tokens=cfg.keep_recent_tokens,
+            previous_summary=last_summary,
+            router=router,
+            budget=budget,
+            permission_bridge=permission_bridge,
         )
+        if use_tui:
+            from haaarrr.ui.tui import run_tui
+
+            await run_tui(repl_options)
+        else:
+            await start_repl(repl_options)
         return 0
     finally:
         if hooks is not None:
