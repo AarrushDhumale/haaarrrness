@@ -19,6 +19,7 @@ from haaarrr.agent.compaction import (
 )
 from haaarrr.agent.loop import AgentOptions, LoopCallbacks, run_turn
 from haaarrr.attachments import AttachmentError, build_user_message
+from haaarrr.budget import Budget
 from haaarrr.permissions import PromptAnswer
 from haaarrr.routing import Router
 from haaarrr.session.store import SessionStore
@@ -103,6 +104,7 @@ class ReplOptions:
     keep_recent_tokens: int = 20_000
     previous_summary: str | None = None
     router: Router | None = None
+    budget: Budget | None = None
 
 
 # TODO(1.6): The REPL.
@@ -261,6 +263,14 @@ async def start_repl(opts: ReplOptions) -> None:
         else:
             turn_input = line
 
+        if opts.state is not None and opts.state.pending_skill:
+            skill = opts.state.skills.get(opts.state.pending_skill)
+            if skill is not None:
+                line = f"# Skill: {skill.name}\n\n{skill.body}\n\n{line}"
+                if isinstance(turn_input, str):
+                    turn_input = line
+            opts.state.pending_skill = None
+
         if opts.state is not None and opts.state.workflow not in (None, "direct"):
             workflow_name = opts.state.workflow
             try:
@@ -285,6 +295,13 @@ async def start_repl(opts: ReplOptions) -> None:
             if wf_result.usage.cost_usd is not None:
                 footer.append(f"${wf_result.usage.cost_usd:.4f}")
             print(c.dim(" · ".join(footer)))
+            if opts.budget is not None:
+                opts.budget.add(wf_result.usage)
+                print(c.dim("Budget: " + opts.budget.status_line()))
+                reason = opts.budget.exceeded()
+                if reason:
+                    print(c.red(reason))
+                    break
             continue
 
         async def execute_turn(message: Message | str) -> Any:
@@ -337,3 +354,10 @@ async def start_repl(opts: ReplOptions) -> None:
         if result.usage.cost_usd is not None:
             footer.append(f"${result.usage.cost_usd:.4f}")
         print(c.dim(" · ".join(footer)))
+        if opts.budget is not None:
+            opts.budget.add(result.usage)
+            print(c.dim("Budget: " + opts.budget.status_line()))
+            reason = opts.budget.exceeded()
+            if reason:
+                print(c.red(reason))
+                break

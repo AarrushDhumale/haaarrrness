@@ -209,10 +209,12 @@ async def run_turn(history: list[Message], user_input: str | Message, opts: Agen
         if aborted():
             return TurnResult("aborted", usage, iterations)
 
+        from haaarrr.agent.context import dedupe_reads, trim_stale_results
+
         request = ProviderRequest(
             model=opts.model,
             system=opts.system,
-            messages=history,
+            messages=trim_stale_results(dedupe_reads(history)),
             tools=opts.tools.specs(),
             max_tokens=opts.max_tokens,
             effort=opts.effort,
@@ -253,10 +255,13 @@ async def run_turn(history: list[Message], user_input: str | Message, opts: Agen
         if stop in ("refusal", "max_tokens"):
             return TurnResult(stop, usage, iterations)
 
+        from haaarrr.agent.parallel import batch_calls
+
         results: list[ContentBlock] = []
-        for index, call in enumerate(calls):
+        processed = 0
+        for batch in batch_calls(calls, opts):
             if aborted():
-                for pending in calls[index:]:
+                for pending in calls[processed:]:
                     results.append(
                         {
                             "type": "tool_result",
@@ -269,12 +274,20 @@ async def run_turn(history: list[Message], user_input: str | Message, opts: Agen
                 await notify(history[-1])
                 return TurnResult("aborted", usage, iterations)
 
-            if callbacks is not None and callbacks.on_tool_start is not None:
-                callbacks.on_tool_start(call)
-            result = await execute_tool_call(call, opts)
-            if callbacks is not None and callbacks.on_tool_end is not None:
-                callbacks.on_tool_end(call, result)
-            results.append(result)
+            for call in batch:
+                if callbacks is not None and callbacks.on_tool_start is not None:
+                    callbacks.on_tool_start(call)
+            if len(batch) == 1:
+                batch_results: list[ToolResultBlock] = [await execute_tool_call(batch[0], opts)]
+            else:
+                batch_results = list(
+                    await asyncio.gather(*(execute_tool_call(call, opts) for call in batch))
+                )
+            for call, result in zip(batch, batch_results):
+                if callbacks is not None and callbacks.on_tool_end is not None:
+                    callbacks.on_tool_end(call, result)
+            results.extend(batch_results)
+            processed += len(batch)
 
         history.append({"role": "user", "content": results})
         await notify(history[-1])

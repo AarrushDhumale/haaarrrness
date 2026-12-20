@@ -21,6 +21,7 @@ from haaarrr.agents.spawn import SpawnState, SubagentRunner, TaskTool
 from haaarrr.agents.tree import AgentTree
 from haaarrr.app import LiveGate
 from haaarrr.attachments import AttachmentError, build_user_message
+from haaarrr.budget import Budget
 from haaarrr.checkpoints import CheckpointedTool
 from haaarrr.config import load_config, load_dotenv
 from haaarrr.git_checkpoints import GitCheckpointManager, GitError, create_worktree
@@ -37,9 +38,12 @@ from haaarrr.permissions import (
 from haaarrr.providers.anthropic import AnthropicProvider
 from haaarrr.providers.openrouter import OpenRouterProvider
 from haaarrr.providers.provider import Provider
+from haaarrr.providers.retry import RetryingProvider
 from haaarrr.routing import Router, RoutedProvider, check_local_health
 from haaarrr.sandbox import SANDBOX_MODES, SandboxConfig
 from haaarrr.session.store import SessionStore
+from haaarrr.skills import UseSkillTool, default_skill_dirs, load_skills, skills_prompt
+from haaarrr.tools.extract import ExtractTool
 from haaarrr.tools.index import default_registry
 from haaarrr.tools.tool import ToolRegistry, new_tool_context
 from haaarrr.trace import TraceEvent, Tracer, tracing_callbacks
@@ -233,6 +237,7 @@ async def main(argv: list[str]) -> int:
             api_key=cfg.api_key, base_url=cfg.base_url, app_name=cfg.app_name, app_url=cfg.app_url
         )
     model = args.model or cfg.model
+    provider = RetryingProvider(provider)
 
     router: Router | None = None
     if cfg.local.model:
@@ -279,6 +284,8 @@ async def main(argv: list[str]) -> int:
         level=level,
         workflow=None if args.workflow in (None, "auto") else args.workflow,
     )
+    state.skills = load_skills(default_skill_dirs(cwd))
+    budget = Budget(max_cost_usd=args.max_cost if args.max_cost is not None else cfg.max_cost_usd)
     if args.git_checkpoints or cfg.git_checkpoints:
         manager = GitCheckpointManager(cwd)
         if manager.available:
@@ -318,6 +325,8 @@ async def main(argv: list[str]) -> int:
             full_registry.register(CheckpointedTool(tool, state.checkpoints))
         else:
             full_registry.register(tool)
+    full_registry.register(UseSkillTool(state.skills))
+    full_registry.register(ExtractTool(cast(Provider, provider), model))
 
     mcp_session = McpSession()
     mcp_path = args.mcp_config or cfg.mcp_config
@@ -358,6 +367,9 @@ async def main(argv: list[str]) -> int:
                 base=mode_prompt(state.mode),
             )
         )
+        skills_section = skills_prompt(state.skills, state.mode)
+        if skills_section:
+            system += "\n\n" + skills_section
 
         checker = LeveledChecker(
             state.level,
@@ -457,6 +469,12 @@ async def main(argv: list[str]) -> int:
         if args.prompt is not None and state.workflow not in (None, "direct"):
             workflow_name = state.workflow
             assert workflow_name is not None
+            workflow_prompt = args.prompt
+            if state.pending_skill:
+                skill = state.skills.get(state.pending_skill)
+                if skill is not None:
+                    workflow_prompt = f"# Skill: {skill.name}\n\n{skill.body}\n\n{workflow_prompt}"
+                state.pending_skill = None
             if args.explain:
                 tracer.emit("workflow", f"{workflow_name}: forced by --workflow")
             wf_ctx = WorkflowContext(
@@ -468,9 +486,13 @@ async def main(argv: list[str]) -> int:
             )
             wf_result = await run_workflow(
                 WorkflowChoice(workflow_name, "forced by --workflow"),
-                args.prompt,
+                workflow_prompt,
                 wf_ctx,
             )
+            budget.add(wf_result.usage)
+            limit_hit = budget.exceeded()
+            if limit_hit:
+                print(f"error: {limit_hit}", file=sys.stderr)
             if args.json:
                 print(
                     json.dumps(
@@ -502,7 +524,7 @@ async def main(argv: list[str]) -> int:
                         "text": wf_result.text,
                     }
                 )
-            return 0
+            return 1 if limit_hit else 0
 
         if args.prompt is not None:
             turn_input: str | Message = args.prompt
@@ -513,6 +535,10 @@ async def main(argv: list[str]) -> int:
                     print(f"error: {e}", file=sys.stderr)
                     return 1
             result = await run_turn(history, turn_input, agent)
+            budget.add(result.usage)
+            limit_hit = budget.exceeded()
+            if limit_hit:
+                print(f"error: {limit_hit}", file=sys.stderr)
             last = history[-1] if history else None
             text = text_of(last) if last is not None and last["role"] == "assistant" else ""
             if args.json:
@@ -554,7 +580,7 @@ async def main(argv: list[str]) -> int:
                         "session_id": session_id,
                     }
                 )
-            return 0 if result.error is None else 1
+            return 0 if result.error is None and limit_hit is None else 1
 
         state.pending_attachments.extend(args.attach)
         await start_repl(
@@ -570,6 +596,7 @@ async def main(argv: list[str]) -> int:
                 keep_recent_tokens=cfg.keep_recent_tokens,
                 previous_summary=last_summary,
                 router=router,
+                budget=budget,
             )
         )
         return 0

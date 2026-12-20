@@ -7,7 +7,7 @@ This file exists so a new session — human or agent — can resume without re-r
 ## Where things stand
 
 - **Repo:** `github.com/AarrushDhumale/haaarrrness`, branch `main`.
-- **Latest state:** Stages 1–9 are implemented (Stage 6 adds plain-English explainers and tracing; Stage 7 adds local/remote routing and escalation; Stage 8 adds six workflow patterns, selector, `/workflow`, and forced `--workflow` execution; Stage 9 adds spawn decisions/hard limits, scoped subagent registries, writer serialization, `TaskTool`, and agent-tree cost tracking; the `task` tool is wired into CLI code mode) plus the high-priority extension set added on 2026-12-20:
+- **Latest state:** Stages 1–11 are implemented and all **298 tests pass**. Stage 10 adds counting/benchmark tables, parallel read-only tool execution, retrying providers, stale-result trimming/read dedupe/mid-turn compaction helpers, and the cost/token budget; Stage 11 adds `SKILL.md` loading, mode-filtered skill prompts, `use_skill`/`/skill`, schema-validated extraction with retry, and wires skills/extract/budget/retries into the CLI and REPL. The high-priority extension set added on 2026-12-20 is also included:
   - token-budget/structured compaction with file tracking, previous-summary carryover and REPL overflow recovery
   - persistent permission rules/hard-deny policies/saved approvals and an improved shell classifier
   - optional shell sandbox wrapper (`bwrap`, Docker, Podman) via `--sandbox`
@@ -16,7 +16,7 @@ This file exists so a new session — human or agent — can resume without re-r
   - eval harness (`python -m haaarrr.evals`), `--trajectory` logs, and richer `-p --json` output
   - lightweight repo map + `search_symbols` tool (no new dependencies)
   - multimodal input: image blocks through OpenRouter/Anthropic adapters and document extraction for pdf/docx/xlsx/pptx/odf/html/text/rtf via `--attach` or `/attach`
-- **Tests:** **268 of 298 tests pass**. All 43 new extension tests and all Stage 6–9 tests pass; the 30 remaining failures are the original unstarted Stages 10–11 scaffold exercises and integration tests. `mypy haaarrr tests` is clean.
+- **Tests:** **298 of 298 tests pass** (including the app integration tests and all 43 added extension tests). `mypy haaarrr tests` is clean. `scripts/benchmark.py` reproduces the reference parallel-read, context-reduction and local-routing numbers.
 - **Template vs implementation:** the scaffold (all 102 stubs, 255 tests, wiring, docs) is complete, and **Stages 1–5 are implemented**.
 
 ## Earlier milestones (kept for context)

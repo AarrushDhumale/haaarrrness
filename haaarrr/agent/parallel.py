@@ -21,7 +21,21 @@ from haaarrr.types import ToolResultBlock, ToolUseBlock
 #       [read, read, edit, read] -> [[read, read], [edit], [read]]
 # GOTCHA: do NOT reorder. Moving the last read before the edit would show stale file contents.
 def batch_calls(calls: list[ToolUseBlock], opts: AgentOptions) -> list[list[ToolUseBlock]]:
-    raise NotImplementedError("TODO(10.2a): batch_calls")
+    batches: list[list[ToolUseBlock]] = []
+    current: list[ToolUseBlock] = []
+    for call in calls:
+        tool = opts.tools.get(call["name"])
+        safe = tool is not None and bool(getattr(tool, "read_only", False))
+        if safe:
+            current.append(call)
+        else:
+            if current:
+                batches.append(current)
+                current = []
+            batches.append([call])
+    if current:
+        batches.append(current)
+    return batches
 
 
 # TODO(10.2b): Execute all calls; results come back in the ORIGINAL call order.
@@ -30,4 +44,10 @@ def batch_calls(calls: list[ToolUseBlock], opts: AgentOptions) -> list[list[Tool
 # HINT: (After it works, change run_turn (1.3b) to call this instead of its own for-loop. The tool_use
 #       ids make order matter less to the API, but the model reads results top to bottom.)
 async def execute_calls(calls: list[ToolUseBlock], opts: AgentOptions) -> list[ToolResultBlock]:
-    raise NotImplementedError("TODO(10.2b): execute_calls")
+    results: list[ToolResultBlock] = []
+    for batch in batch_calls(calls, opts):
+        if len(batch) == 1:
+            results.append(await execute_tool_call(batch[0], opts))
+        else:
+            results.extend(await asyncio.gather(*(execute_tool_call(call, opts) for call in batch)))
+    return results

@@ -88,7 +88,15 @@ def cmd_workflow(arg: str, state: SessionState) -> str:
 #       Known name -> state.pending_skill = name; return f"Skill '{name}' will be used for your next message."
 #       Unknown -> "Unknown skill 'x'."
 def cmd_skill(arg: str, state: SessionState) -> str:
-    raise NotImplementedError("TODO(11.1e): cmd_skill")
+    name = arg.strip()
+    if not name:
+        if not state.skills:
+            return "No skills loaded."
+        return "\n".join(f"{n}: {state.skills[n].description}" for n in sorted(state.skills))
+    if name not in state.skills:
+        return f"Unknown skill '{name}'."
+    state.pending_skill = name
+    return f"Skill '{name}' will be used for your next message."
 
 
 def cmd_attach(arg: str, state: SessionState) -> str:

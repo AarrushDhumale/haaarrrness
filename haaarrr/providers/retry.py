@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import asyncio
 import random
+import re
 from collections.abc import AsyncGenerator, Awaitable, Callable
 from dataclasses import dataclass, field
 
@@ -24,14 +25,21 @@ from haaarrr.providers.provider import Provider, ProviderRequest, StreamEvent
 #       "timed out", "timeout" or "connection" (case-insensitive).
 #       NOT retryable: 400, 401, 402, 403, 404 (your request or key is wrong; retrying can't fix it), "aborted".
 def is_retryable(error: str) -> bool:
-    raise NotImplementedError("TODO(10.3a): is_retryable")
+    text = error.strip()
+    if not text or text.lower() == "aborted":
+        return False
+    if text.startswith("429") or re.match(r"^5\d{2}", text):
+        return True
+    lowered = text.lower()
+    return any(token in lowered for token in ("timed out", "timeout", "connection"))
 
 
 # TODO(10.3b): How long to wait before retry number `attempt` (0 = first retry)?
 # HINT: ceiling = min(cap, base * 2 ** attempt); return rng() * ceiling  ("full jitter").
 #       rng is a function returning a float in [0, 1): random.random in production, fixed in tests.
 def backoff_delay(attempt: int, rng: Callable[[], float] = random.random, base: float = 0.5, cap: float = 30.0) -> float:
-    raise NotImplementedError("TODO(10.3b): backoff_delay")
+    ceiling = min(cap, base * (2**attempt))
+    return float(rng() * ceiling)
 
 
 @dataclass
@@ -53,5 +61,20 @@ class RetryingProvider:
     # GOTCHA: once text has been shown to the user you CAN'T retry without duplicating it. Only retry
     #         errors that arrive as the first event. (Mid-stream errors are surfaced, not retried.)
     async def stream(self, req: ProviderRequest) -> AsyncGenerator[StreamEvent, None]:
-        raise NotImplementedError("TODO(10.3c): RetryingProvider.stream")
-        yield  # pragma: no cover
+        for attempt in range(self.max_retries + 1):
+            yielded = False
+            retry = False
+            async for event in self.inner.stream(req):
+                if event.get("type") == "error":
+                    error = str(event.get("error") or "")
+                    if not yielded and is_retryable(error) and attempt < self.max_retries:
+                        await self.sleep(backoff_delay(attempt, self.rng))
+                        retry = True
+                        break
+                    yield event
+                    return
+                yielded = True
+                yield event
+            if retry:
+                continue
+            return

@@ -42,7 +42,27 @@ class Skill:
 # HINT: "name" and "description" are required; mode defaults to "both". Return None when the frontmatter
 #       is missing/unclosed or a required key is absent (a broken skill must not crash the harness).
 def parse_skill(text: str) -> Skill | None:
-    raise NotImplementedError("TODO(11.1a): parse_skill")
+    lines = text.splitlines()
+    if not lines or lines[0].strip() != "---":
+        return None
+    closing: int | None = None
+    for index in range(1, len(lines)):
+        if lines[index].strip() == "---":
+            closing = index
+            break
+    if closing is None:
+        return None
+    meta: dict[str, str] = {}
+    for line in lines[1:closing]:
+        if ":" in line:
+            key, value = line.split(":", 1)
+            meta[key.strip()] = value.strip()
+    name = meta.get("name")
+    description = meta.get("description")
+    if not name or not description:
+        return None
+    body = "\n".join(lines[closing + 1 :]).strip()
+    return Skill(name=name, description=description, body=body, mode=meta.get("mode") or "both")
 
 
 # TODO(11.1b): Load skills from several directories.
@@ -51,7 +71,27 @@ def parse_skill(text: str) -> Skill | None:
 #       the same name, which is how a project overrides a built-in.
 # HINT: Missing directories are skipped silently; unreadable or unparsable files are skipped.
 def load_skills(dirs: list[Path]) -> dict[str, Skill]:
-    raise NotImplementedError("TODO(11.1b): load_skills")
+    skills: dict[str, Skill] = {}
+    for directory in dirs:
+        if not directory.is_dir():
+            continue
+        try:
+            children = sorted(directory.iterdir(), key=lambda path: path.name)
+        except OSError:
+            continue
+        for child in children:
+            if not child.is_dir():
+                continue
+            skill_file = child / "SKILL.md"
+            if not skill_file.is_file():
+                continue
+            try:
+                parsed = parse_skill(skill_file.read_text(encoding="utf-8"))
+            except OSError:
+                continue
+            if parsed is not None:
+                skills[parsed.name] = parsed
+    return skills
 
 
 def default_skill_dirs(cwd: str) -> list[Path]:
@@ -63,7 +103,15 @@ def default_skill_dirs(cwd: str) -> list[Path]:
 # HINT: Keep skills whose mode is "both" or equals `mode`. None left -> "".
 #       Otherwise: "Available skills (load one with the use_skill tool):\n" then "- name: description" lines, sorted by name.
 def skills_prompt(skills: dict[str, Skill], mode: str = "code") -> str:
-    raise NotImplementedError("TODO(11.1c): skills_prompt")
+    selected = [
+        skill for skill in skills.values() if skill.mode == "both" or skill.mode == mode
+    ]
+    if not selected:
+        return ""
+    lines = ["Available skills (load one with the use_skill tool):"]
+    for skill in sorted(selected, key=lambda item: item.name):
+        lines.append(f"- {skill.name}: {skill.description}")
+    return "\n".join(lines)
 
 
 class UseSkillTool:
@@ -83,4 +131,9 @@ class UseSkillTool:
     # HINT: unknown name -> raise ToolError(f"Unknown skill: {name}. Available: {', '.join(sorted(self.skills))}").
     #       Otherwise return f"# Skill: {name}\n\n{body}".
     async def execute(self, input: dict[str, Any], ctx: ToolContext) -> str:
-        raise NotImplementedError("TODO(11.1d): UseSkillTool.execute")
+        name = str(input.get("name") or "")
+        skill = self.skills.get(name)
+        if skill is None:
+            available = ", ".join(sorted(self.skills))
+            raise ToolError(f"Unknown skill: {name}. Available: {available}")
+        return f"# Skill: {name}\n\n{skill.body}"

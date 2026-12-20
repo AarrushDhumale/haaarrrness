@@ -1,6 +1,6 @@
 # Architecture
 
-This is the deep-dive companion to the README. It describes how haaarrr is put together: the request pipeline, the contracts between layers, the module map, and the design of each stage. Stages 1–9 are implemented, along with the high-priority extension set (sandboxing, git checkpoints/worktrees, hooks, MCP, evals/trajectories, repo map/symbol search, multimodal attachments); stages 10–11 are scaffolded with typed stubs, hints and tests. For what is currently green, see [PROGRESS.md](PROGRESS.md).
+This is the deep-dive companion to the README. It describes how haaarrr is put together: the request pipeline, the contracts between layers, the module map, and the design of each stage. Stages 1–11 are implemented, along with the high-priority extension set (sandboxing, git checkpoints/worktrees, hooks, MCP, evals/trajectories, repo map/symbol search, multimodal attachments). All tests pass and mypy is clean. For what is currently green, see [PROGRESS.md](PROGRESS.md).
 
 ## Mental model
 

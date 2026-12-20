@@ -34,7 +34,50 @@ _TYPES: dict[str, type | tuple[type, ...]] = {
 #         integer and number explicitly.
 # GOTCHA: if the type check fails, report it and do NOT descend into properties/items.
 def validate_against_schema(value: Any, schema: dict[str, Any], path: str = "$") -> list[str]:
-    raise NotImplementedError("TODO(11.3a): validate_against_schema")
+    errors: list[str] = []
+    expected = schema.get("type")
+    if isinstance(expected, str):
+        if expected == "null":
+            ok = value is None
+        elif expected == "boolean":
+            ok = isinstance(value, bool)
+        elif expected == "integer":
+            ok = isinstance(value, int) and not isinstance(value, bool)
+        elif expected == "number":
+            ok = isinstance(value, (int, float)) and not isinstance(value, bool)
+        elif expected == "string":
+            ok = isinstance(value, str)
+        elif expected == "array":
+            ok = isinstance(value, list)
+        elif expected == "object":
+            ok = isinstance(value, dict)
+        else:
+            ok = True
+        if not ok:
+            return [f"{path}: expected {expected}"]
+
+    enum = schema.get("enum")
+    if isinstance(enum, list) and value not in enum:
+        errors.append(f"{path}: not one of {enum}")
+
+    if isinstance(value, dict):
+        required = schema.get("required")
+        if isinstance(required, list):
+            for key in required:
+                if isinstance(key, str) and key not in value:
+                    errors.append(f"{path}: missing required property '{key}'")
+        properties = schema.get("properties")
+        if isinstance(properties, dict):
+            for key, subschema in properties.items():
+                if key in value and isinstance(subschema, dict):
+                    errors.extend(validate_against_schema(value[key], subschema, f"{path}.{key}"))
+
+    if isinstance(value, list):
+        items = schema.get("items")
+        if isinstance(items, dict):
+            for index, item in enumerate(value):
+                errors.extend(validate_against_schema(item, items, f"{path}[{index}]"))
+    return errors
 
 
 def find_json(raw: str) -> Any:
@@ -75,4 +118,37 @@ class ExtractTool:
     #       f"\n\nYour previous answer was invalid: {errors}. Fix it."
     # HINT: Still invalid after the second attempt -> raise ToolError("Could not extract valid data: ...errors").
     async def execute(self, input: dict[str, Any], ctx: ToolContext) -> str:
-        raise NotImplementedError("TODO(11.3b): ExtractTool.execute")
+        text = str(input.get("text") or "")
+        schema_value = input.get("schema")
+        schema: dict[str, Any] = schema_value if isinstance(schema_value, dict) else {}
+        base_prompt = (
+            "Extract data from the text as JSON matching this schema. Reply with ONLY the JSON.\n"
+            f"Schema: {json.dumps(schema)}\n\nText:\n{text}"
+        )
+        errors: list[str] = []
+        for attempt in range(2):
+            prompt = base_prompt
+            if attempt > 0:
+                prompt += f"\n\nYour previous answer was invalid: {errors}. Fix it."
+            try:
+                event = await complete(
+                    self.provider,
+                    ProviderRequest(
+                        model=self.model,
+                        system="You extract data.",
+                        messages=[user_text(prompt)],
+                        tools=[],
+                        max_tokens=2000,
+                    ),
+                )
+            except Exception as e:
+                raise ToolError(f"Could not extract valid data: {e}") from None
+            try:
+                data = find_json(text_of(event["message"]))
+            except (ValueError, json.JSONDecodeError) as e:
+                errors = [str(e)]
+                continue
+            errors = validate_against_schema(data, schema)
+            if not errors:
+                return json.dumps(data, indent=2)
+        raise ToolError(f"Could not extract valid data: {errors}")
