@@ -75,6 +75,7 @@ async def test_9_2a_run_returns_final_text_and_tracks_tree() -> None:
     assert out == "report text"
     node = tree.nodes[0]
     assert (node.name, node.role, node.tier, node.status, node.cost_usd) == ("scan", "explorer", "local", "done", 0.02)
+    assert node.task == "look around"
     assert t.events[0].kind == "spawn"
     req = p.requests[0]
     assert "explorer subagent" in req.system

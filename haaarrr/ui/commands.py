@@ -16,6 +16,35 @@ from haaarrr.permissions import LEVELS, PermissionLevel
 from haaarrr.skills import Skill
 
 
+@dataclass(frozen=True)
+class CommandInfo:
+    usage: str
+    description: str
+
+
+SLASH_COMMANDS: tuple[CommandInfo, ...] = (
+    CommandInfo("/help", "show commands, skills and key bindings"),
+    CommandInfo("/clear", "clear conversation history"),
+    CommandInfo("/compact", "compact conversation history now"),
+    CommandInfo("/mode [code|chat]", "switch mode"),
+    CommandInfo("/permissions [manual|auto-safe|yolo]", "set permission level"),
+    CommandInfo("/undo", "undo last checkpoint / git checkpoint"),
+    CommandInfo("/workflow [name|auto]", "override workflow"),
+    CommandInfo("/skill [name]", "list skills or load one for your next message"),
+    CommandInfo("/skills [name]", "list available skills with descriptions"),
+    CommandInfo("/attach <path>", "attach image/document to next message"),
+    CommandInfo("/detach", "clear pending attachments"),
+    CommandInfo("/sessions", "open session picker"),
+    CommandInfo("/theme [dark|light]", "switch TUI theme"),
+    CommandInfo("/exit", "quit (alias /quit)"),
+)
+
+
+def command_help_text() -> str:
+    width = max(len(info.usage) for info in SLASH_COMMANDS)
+    return "\n".join(f"  {info.usage:<{width}}  {info.description}" for info in SLASH_COMMANDS)
+
+
 @dataclass
 class SessionState:
     mode: Mode = "code"
@@ -99,6 +128,20 @@ def cmd_skill(arg: str, state: SessionState) -> str:
     return f"Skill '{name}' will be used for your next message."
 
 
+def cmd_skills(arg: str, state: SessionState) -> str:
+    name = arg.strip()
+    if name:
+        return cmd_skill(name, state)
+    if not state.skills:
+        return "No skills loaded."
+    width = max(len(skill_name) for skill_name in state.skills)
+    lines = ["Available skills (load one with /skill <name>):"]
+    for skill_name in sorted(state.skills):
+        skill = state.skills[skill_name]
+        lines.append(f"  {skill_name:<{width}}  {skill.description}  [{skill.mode}]")
+    return "\n".join(lines)
+
+
 def cmd_attach(arg: str, state: SessionState) -> str:
     path = arg.strip()
     if not path:
@@ -122,6 +165,7 @@ COMMANDS: dict[str, Callable[[str, SessionState], str]] = {
     "undo": cmd_undo,
     "workflow": cmd_workflow,
     "skill": cmd_skill,
+    "skills": cmd_skills,
     "attach": cmd_attach,
     "detach": cmd_detach,
 }
@@ -133,7 +177,10 @@ def handle_slash(line: str, state: SessionState) -> str | None:
         return None
     name, _, arg = line[1:].partition(" ")
     if name == "help":
-        return "Commands: " + ", ".join("/" + n for n in [*COMMANDS, "help", "exit"])
+        lines = ["Commands", command_help_text()]
+        if state.skills:
+            lines.extend(["", "Skills", cmd_skills("", state)])
+        return "\n".join(lines)
     fn = COMMANDS.get(name)
     if fn is None:
         return None  # not ours (e.g. /exit): let the REPL handle it

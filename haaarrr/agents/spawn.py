@@ -178,7 +178,7 @@ class SubagentRunner:
             callbacks=None,
             max_iterations=20,
         )
-        node_id = self.tree.add(description, role, tier, self.parent_node)
+        node_id = self.tree.add(description, role, tier, self.parent_node, task=prompt)
         if self.tracer is not None:
             self.tracer.emit("spawn", f"{role}: {description}")
 

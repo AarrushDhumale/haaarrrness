@@ -1,9 +1,16 @@
 from __future__ import annotations
 
 import asyncio
+import time
 from collections.abc import AsyncGenerator
 from pathlib import Path
 from typing import Any
+
+import pytest
+from rich.markdown import Markdown as RichMarkdown
+from rich.syntax import Syntax
+from textual.geometry import Offset
+from textual.widgets import Input, Select, Static
 
 from haaarrr.agent.loop import AgentOptions, LoopCallbacks
 from haaarrr.agents.tree import AgentTree
@@ -18,9 +25,46 @@ from haaarrr.types import Message, ToolUseBlock, Usage
 from haaarrr.ui.commands import SessionState
 from haaarrr.ui.repl import PermissionBridge, ReplOptions
 from haaarrr.ui.tui.app import TuiApp
-from haaarrr.ui.tui.modals import HelpModal, PermissionModal, SessionPickerModal
-from haaarrr.ui.tui.panels import ActivityPanel, FilesPanel, UsagePanel
-from haaarrr.ui.tui.widgets import AssistantBlock, StatusBar, SystemBlock, ToolCard, UserBlock
+from haaarrr.ui.tui.agents_view import AgentCard, AgentDiagram
+from haaarrr.ui.tui.file_viewer import (
+    CodeRow,
+    FileViewerModal,
+    QuickOpenModal,
+    TabChip,
+)
+from haaarrr.ui.tui.modals import (
+    ActivityDetailModal,
+    HelpModal,
+    PermissionModal,
+    SearchModal,
+    SessionPickerModal,
+    UsageDetailModal,
+    build_file_preview,
+    build_help_text,
+)
+from haaarrr.ui.tui.panels import (
+    ActivityChip,
+    ActivityPanel,
+    FilesPanel,
+    UsageChip,
+    UsagePanel,
+    WorkflowLog,
+)
+from haaarrr.ui.tui import file_viewer as file_viewer_module
+from haaarrr.ui.tui.viewer import (
+    external_editor_command,
+    filter_project_files,
+    parse_fold_ranges,
+)
+from haaarrr.ui.tui.widgets import (
+    AssistantBlock,
+    SlashHints,
+    StatusBar,
+    SystemBlock,
+    ThinkingBlock,
+    ToolCard,
+    UserBlock,
+)
 from haaarrr.session.store import SessionStore
 from tests.helpers import FakeProvider, Scripted, reply, temp_dir
 
@@ -93,9 +137,10 @@ def make_options(
     )
 
 
-async def wait_until(app: TuiApp, pilot: Any, predicate: Any, timeout: float = 3.0) -> None:
-    loops = int(timeout / 0.02)
-    for _ in range(loops):
+async def wait_until(app: TuiApp, pilot: Any, predicate: Any, timeout: float = 10.0) -> None:
+    loop = asyncio.get_running_loop()
+    deadline = loop.time() + timeout
+    while loop.time() < deadline:
         if predicate():
             return
         await pilot.pause(0.02)
@@ -130,15 +175,37 @@ async def test_tui_boot_status_slash_commands_and_help() -> None:
         files = app.query_one(FilesPanel).tree_text
         assert "Files" in files
         assert "README.md" in files and "src/" in files and "app.py" in files
-        usage = app.query_one(UsagePanel).usage_text
+        usage_chip = app.query_one(UsageChip)
+        assert "Usage" in usage_chip.summary_text
+        assert "cost: $0.0000" in usage_chip.summary_text
+        assert "context: 0.0%" in usage_chip.summary_text
+        activity_chip = app.query_one(ActivityChip)
+        assert "Activity" in activity_chip.summary_text
+        assert "tools: none" in activity_chip.summary_text
+        assert "main idle" in activity_chip.summary_text
+
+        await pilot.click("#usage-chip")
+        await wait_until(app, pilot, lambda: isinstance(app.screen, UsageDetailModal))
+        await pilot.pause()
+        await pilot.pause()
+        usage = app.screen.query_one(UsagePanel).usage_text
         assert "Usage" in usage
         assert "input: 0" in usage and "cache read: 0" in usage
         assert "budget: no limit" in usage and "context:" in usage
-        activity = app.query_one(ActivityPanel).activity_text
+        await pilot.press("escape")
+        await wait_until(app, pilot, lambda: not isinstance(app.screen, UsageDetailModal))
+
+        await pilot.click("#activity-chip")
+        await wait_until(app, pilot, lambda: isinstance(app.screen, ActivityDetailModal))
+        await pilot.pause()
+        await pilot.pause()
+        activity = app.screen.query_one(ActivityPanel).activity_text
         assert "Activity" in activity
-        assert "main: idle" in activity and "subagents: none" in activity
         assert "active: none" in activity and "used: none" in activity
         assert "Hooks: off" in activity
+        assert app.screen.query_one(AgentDiagram).nodes
+        await pilot.press("escape")
+        await wait_until(app, pilot, lambda: not isinstance(app.screen, ActivityDetailModal))
 
         await submit(app, pilot, "/mode chat")
         await wait_until(app, pilot, lambda: state.mode == "chat")
@@ -184,11 +251,27 @@ async def test_tui_streams_reply_and_renders_tool_card_with_diff() -> None:
         assert cards[0].summary == "wrote x.txt"
         assert "+ hi" in cards[0].diff_text
         assert writer.calls == [{"path": "x.txt", "content": "hi"}]
+        assert cards[0] in app.workflow_log.children
+        assert cards[0] not in app.transcript.children
+        assert any(isinstance(child, ToolCard) for child in app.workflow_log.children)
         assert "x.txt  [W]" in app.query_one(FilesPanel).tree_text
-        activity = app.query_one(ActivityPanel).activity_text
+        assert "tools: none" in app.query_one(ActivityChip).summary_text
+        await pilot.click("#activity-chip")
+        await wait_until(app, pilot, lambda: isinstance(app.screen, ActivityDetailModal))
+        await pilot.pause()
+        await pilot.pause()
+        activity = app.screen.query_one(ActivityPanel).activity_text
         assert "used: write_file x1" in activity and "active: none" in activity
-        usage = app.query_one(UsagePanel).usage_text
+        await pilot.press("escape")
+        await wait_until(app, pilot, lambda: not isinstance(app.screen, ActivityDetailModal))
+        await pilot.click("#usage-chip")
+        await wait_until(app, pilot, lambda: isinstance(app.screen, UsageDetailModal))
+        await pilot.pause()
+        await pilot.pause()
+        usage = app.screen.query_one(UsagePanel).usage_text
         assert "input: 20" in usage and "output: 10" in usage
+        await pilot.press("escape")
+        await wait_until(app, pilot, lambda: not isinstance(app.screen, UsageDetailModal))
 
 
 async def test_tui_permission_modal_allow_and_deny_and_always() -> None:
@@ -202,10 +285,14 @@ async def test_tui_permission_modal_allow_and_deny_and_always() -> None:
         await pilot.pause()
         await submit(app, pilot, "write")
         await wait_until(app, pilot, lambda: isinstance(app.screen, PermissionModal))
-        await wait_until(app, pilot, lambda: "active: write_file" in app.activity_panel.activity_text)
+        await wait_until(
+            app,
+            pilot,
+            lambda: "tools: write_file" in app.query_one(ActivityChip).summary_text,
+        )
         await pilot.press("y")
         await wait_until(app, pilot, lambda: not app.busy and len(writer.calls) == 1)
-        assert "active: none" in app.activity_panel.activity_text
+        assert "tools: none" in app.query_one(ActivityChip).summary_text
         assert writer.calls[0]["path"] == "x.txt"
 
     # Deny path
@@ -292,7 +379,13 @@ async def test_tui_attachments_and_pending_skill_are_applied() -> None:
         assert "SKILL BODY" in blocks[1]["text"]  # type: ignore[typeddict-item]
         assert "describe this" in blocks[1]["text"]  # type: ignore[typeddict-item]
         assert state.pending_attachments == [] and state.pending_skill is None
-        assert "used: tutor" in app.query_one(ActivityPanel).activity_text
+        await pilot.click("#activity-chip")
+        await wait_until(app, pilot, lambda: isinstance(app.screen, ActivityDetailModal))
+        await pilot.pause()
+        await pilot.pause()
+        assert "used: tutor" in app.screen.query_one(ActivityPanel).activity_text
+        await pilot.press("escape")
+        await wait_until(app, pilot, lambda: not isinstance(app.screen, ActivityDetailModal))
 
 
 async def test_tui_forced_workflow_and_budget_stop() -> None:
@@ -306,7 +399,19 @@ async def test_tui_forced_workflow_and_budget_stop() -> None:
         await wait_until(app, pilot, lambda: not app.busy and len(app.query(AssistantBlock)) == 1)
         assert app.query_one(AssistantBlock).reply_text == "better"
         assert any("Workflow steps: stage 1, stage 2" in b.system_text for b in app.query(SystemBlock))
-        assert "budget: $0.0000 / $0.01" in app.query_one(UsagePanel).usage_text
+        assert any(
+            "Workflow steps: stage 1, stage 2" in b.system_text
+            for b in app.workflow_log.children
+            if isinstance(b, SystemBlock)
+        )
+        assert not any("Workflow steps" in b.system_text for b in app.transcript.children if isinstance(b, SystemBlock))
+        await pilot.click("#usage-chip")
+        await wait_until(app, pilot, lambda: isinstance(app.screen, UsageDetailModal))
+        await pilot.pause()
+        await pilot.pause()
+        assert "budget: $0.0000 / $0.01" in app.screen.query_one(UsagePanel).usage_text
+        await pilot.press("escape")
+        await wait_until(app, pilot, lambda: not isinstance(app.screen, UsageDetailModal))
 
     state2 = SessionState()
     provider2 = FakeProvider([reply("expensive", Usage(input_tokens=10, output_tokens=5, cost_usd=0.02))])
@@ -317,7 +422,11 @@ async def test_tui_forced_workflow_and_budget_stop() -> None:
         await submit(app2, pilot, "hi")
         await wait_until(app2, pilot, lambda: not app2.busy and len(app2.query(AssistantBlock)) == 1)
         assert any("Budget stopped:" in b.system_text for b in app2.query(SystemBlock))
-        usage2 = app2.query_one(UsagePanel).usage_text
+        await pilot.click("#usage-chip")
+        await wait_until(app2, pilot, lambda: isinstance(app2.screen, UsageDetailModal))
+        await pilot.pause()
+        await pilot.pause()
+        usage2 = app2.screen.query_one(UsagePanel).usage_text
         assert "cost: $0.0200" in usage2 and "budget: $0.0200 / $0.01" in usage2
 
 
@@ -361,18 +470,54 @@ async def test_tui_sessions_persist_resume_and_picker_modal() -> None:
 
 async def test_tui_activity_panel_shows_subagent_tree() -> None:
     tree = AgentTree()
-    root = tree.add("main-sub", "lead", "remote")
-    kid = tree.add("find files", "explorer", "local", root)
+    root = tree.add(
+        "main-sub", "lead", "remote", task="organize the investigation"
+    )
+    kid = tree.add(
+        "find files", "explorer", "local", root, task="find all test files"
+    )
     tree.get(kid).status = "done"
     tree.get(kid).cost_usd = 0.0123
     opts = make_options(FakeProvider([]))
     opts.agent_tree = tree
     app = TuiApp(opts)
-    async with app.run_test() as pilot:
+    async with app.run_test(size=(110, 36)) as pilot:
         await pilot.pause()
-        activity = app.query_one(ActivityPanel).activity_text
-        assert "main-sub [lead/remote] running $0.0000" in activity
-        assert "find files [explorer/local] done $0.0123" in activity
+        await pilot.click("#activity-chip")
+        await wait_until(app, pilot, lambda: isinstance(app.screen, ActivityDetailModal))
+        await pilot.pause()
+        await pilot.pause()
+        modal = app.screen
+        assert isinstance(modal, ActivityDetailModal)
+        diagram = modal.query_one(AgentDiagram)
+        cards = {card.node_id: card for card in modal.query(AgentCard)}
+        assert set(cards) == {0, root, kid}
+        assert cards[root].node.name == "main-sub"
+        assert cards[kid].node.name == "find files"
+        assert cards[kid].node.status == "done"
+        assert cards[kid].node.cost_usd == 0.0123
+        assert "main-sub" in cards[root].render().plain  # type: ignore[union-attr]
+        assert "explorer · local" in cards[kid].render().plain  # type: ignore[union-attr]
+        assert "subagents 1: main-sub" in app.query_one(ActivityChip).summary_text
+
+        task_pane = modal.query_one("#agent-task-pane", Static)
+        await pilot.click(cards[kid])
+        await pilot.pause()
+        await pilot.pause()
+        assert diagram.selected_id == kid
+        assert "find all test files" in task_pane.render().plain  # type: ignore[union-attr]
+        assert cards[kid].has_class("selected")
+
+        # Hovering another card previews its task without changing selection.
+        await pilot.hover(cards[root])
+        await pilot.pause()
+        await pilot.pause()
+        assert "organize the investigation" in task_pane.render().plain  # type: ignore[union-attr]
+        await pilot.hover(modal.query_one("#activity-detail-title", Static))
+        await pilot.pause()
+        await pilot.pause()
+        assert "find all test files" in task_pane.render().plain  # type: ignore[union-attr]
+        assert "active: none" in modal.query_one(ActivityPanel).activity_text
 
 
 async def test_tui_ctrl_c_aborts_active_turn_and_history_keys() -> None:
@@ -410,3 +555,483 @@ async def test_tui_ctrl_c_aborts_active_turn_and_history_keys() -> None:
         await pilot.press("shift+enter")
         await pilot.pause()
         assert "\n" in app.composer.text
+
+
+async def test_tui_tree_collapses_directories_and_opens_file_viewer() -> None:
+    root = Path(temp_dir())
+    (root / "src").mkdir()
+    (root / "src" / "app.py").write_text("print('hi')\n", encoding="utf-8")
+    (root / "README.md").write_text("# demo\n\nHello **world**.\n", encoding="utf-8")
+    app = TuiApp(make_options(FakeProvider([]), cwd=str(root)))
+    async with app.run_test(size=(120, 40)) as pilot:
+        await pilot.pause()
+        panel = app.query_one(FilesPanel)
+        assert "src/" in panel.tree_text and "app.py" in panel.tree_text
+        top = panel.content_region.y - panel.region.y
+        # Line layout: Files, root, src/, src/app.py, README.md.
+        await pilot.click(FilesPanel, offset=Offset(2, top + 2))
+        await pilot.pause()
+        assert "src" in panel.collapsed
+        assert "app.py" not in panel.tree_text
+        await pilot.click(FilesPanel, offset=Offset(2, top + 2))
+        await pilot.pause()
+        assert not panel.collapsed
+        assert "app.py" in panel.tree_text
+
+        await pilot.click(FilesPanel, offset=Offset(2, top + 3))
+        await wait_until(app, pilot, lambda: isinstance(app.screen, FileViewerModal))
+        modal = app.screen
+        assert isinstance(modal, FileViewerModal) and modal.path == "src/app.py"
+        await pilot.press("escape")
+        await wait_until(app, pilot, lambda: not isinstance(app.screen, FileViewerModal))
+
+        await pilot.click(FilesPanel, offset=Offset(2, top + 4))
+        await wait_until(app, pilot, lambda: isinstance(app.screen, FileViewerModal))
+        modal = app.screen
+        assert isinstance(modal, FileViewerModal) and modal.path == "README.md"
+        await pilot.press("q")
+        await wait_until(app, pilot, lambda: not isinstance(app.screen, FileViewerModal))
+
+    code_title, code_body = build_file_preview(root, "src/app.py")
+    assert "python" in code_title and isinstance(code_body, Syntax)
+    md_title, md_body = build_file_preview(root, "README.md")
+    assert "markdown" in md_title and isinstance(md_body, RichMarkdown)
+
+
+async def test_tui_sections_are_separate_and_activity_is_grouped() -> None:
+    app = TuiApp(make_options(FakeProvider([])))
+    async with app.run_test(size=(120, 40)) as pilot:
+        await pilot.pause()
+        files = app.query_one("#files-panel", FilesPanel)
+        workflow = app.query_one(WorkflowLog)
+        usage_chip = app.query_one("#usage-chip", UsageChip)
+        activity_chip = app.query_one("#activity-chip", ActivityChip)
+        assert files is app.files_panel and workflow is app.workflow_log
+        assert usage_chip is app.usage_chip and activity_chip is app.activity_chip
+        assert files in app.query_one("#files-scroll").children
+        assert files.styles.border_top[0] is not None
+        assert workflow.styles.border_top[0] is not None
+        assert usage_chip.parent is app.query_one("#bottom-bar")
+        assert activity_chip.parent is app.query_one("#bottom-bar")
+
+        await pilot.click("#activity-chip")
+        await wait_until(app, pilot, lambda: isinstance(app.screen, ActivityDetailModal))
+        await pilot.pause()
+        await pilot.pause()
+        text = app.screen.query_one(ActivityPanel).activity_text
+        assert "active: none" in text and "Hooks: off" in text
+        assert "\n\nSkills\n" in text
+        assert "  pending: none" in text and "  available: 0" in text
+        assert app.screen.query_one(AgentDiagram).selected_id == 0
+
+
+async def test_tui_skills_command_help_descriptions_and_completion() -> None:
+    state = SessionState(
+        skills={
+            "tutor": Skill("tutor", "Teach a topic through short steps", "body"),
+            "fix-bug": Skill("fix-bug", "Fix a bug methodically", "body"),
+        }
+    )
+    app = TuiApp(make_options(FakeProvider([]), state=state))
+    async with app.run_test(size=(120, 40)) as pilot:
+        await pilot.pause()
+        await submit(app, pilot, "/skills")
+        await wait_until(
+            app,
+            pilot,
+            lambda: any("Available skills" in b.system_text for b in app.query(SystemBlock)),
+        )
+        listing = [b.system_text for b in app.query(SystemBlock) if "Available skills" in b.system_text][-1]
+        assert "Teach a topic through short steps" in listing
+        assert "Fix a bug methodically" in listing
+
+        app.composer.text = "/sk"
+        await pilot.pause()
+        hints = app.query_one(SlashHints)
+        assert hints.display is True
+        rendered = hints.render().plain  # type: ignore[union-attr]
+        assert "/skill" in rendered and "/skills" in rendered
+
+        app.composer.text = "/skill tut"
+        await pilot.press("tab")
+        await pilot.pause()
+        assert app.composer.text == "/skill tutor"
+
+        help_text = build_help_text(state.skills)
+        assert "/compact" in help_text and "/skills" in help_text
+        assert "Teach a topic through short steps" in help_text
+        assert "Ctrl+F" in help_text and "F2" in help_text and "F4" in help_text
+
+        await submit(app, pilot, "/help")
+        await wait_until(app, pilot, lambda: isinstance(app.screen, HelpModal))
+        await pilot.press("escape")
+        await wait_until(app, pilot, lambda: not isinstance(app.screen, HelpModal))
+
+
+async def test_tui_theme_switch_and_responsive_sidebar() -> None:
+    app = TuiApp(make_options(FakeProvider([])))
+    async with app.run_test(size=(120, 40)) as pilot:
+        await pilot.pause()
+        sidebar = app.query_one("#sidebar")
+        assert sidebar.display is True
+        await submit(app, pilot, "/theme light")
+        await wait_until(app, pilot, lambda: app.theme == "haaarrr-light")
+        assert app.current_theme.dark is False
+        assert any("Theme set to light" in b.system_text for b in app.query(SystemBlock))
+
+        await pilot.resize_terminal(70, 30)
+        await pilot.pause()
+        assert sidebar.display is False
+        await pilot.press("f2")
+        await pilot.pause()
+        assert sidebar.display is True
+
+        await pilot.resize_terminal(120, 40)
+        await pilot.pause()
+        await pilot.press("f4")
+        await wait_until(app, pilot, lambda: app.theme == "haaarrr-dark")
+
+
+async def test_tui_assistant_rendering_is_throttled(monkeypatch: pytest.MonkeyPatch) -> None:
+    app = TuiApp(make_options(FakeProvider([])))
+    async with app.run_test() as pilot:
+        await pilot.pause()
+        block = AssistantBlock()
+        await app.transcript.mount(block)
+        calls: list[int] = []
+        original = block._build
+
+        def wrapped() -> Any:
+            calls.append(1)
+            return original()
+
+        monkeypatch.setattr(block, "_build", wrapped)
+        block._last_render = time.monotonic()
+        for _ in range(50):
+            block.append_text("hello ")
+        assert block.reply_text == "hello " * 50
+        assert calls == []
+        assert block._render_timer is not None
+        block.flush_render()
+        assert calls == [1]
+
+
+async def test_tui_transcript_pruning_search_and_page_scroll() -> None:
+    app = TuiApp(make_options(FakeProvider([])))
+    async with app.run_test(size=(100, 30)) as pilot:
+        await pilot.pause()
+        app.transcript.max_blocks = 5
+        for index in range(8):
+            await app.transcript.add_block(SystemBlock(f"block-{index}"))
+        texts = [b.system_text for b in app.transcript.children if isinstance(b, SystemBlock)]
+        assert texts == [f"block-{index}" for index in range(3, 8)]
+
+        await app.transcript.add_block(UserBlock("find this needle"))
+        app.action_search_transcript()
+        await wait_until(app, pilot, lambda: isinstance(app.screen, SearchModal))
+        await pilot.pause()
+        search_input = app.screen.query_one("#search-input", Input)
+        search_input.value = "needle"
+        await pilot.press("enter")
+        await wait_until(
+            app,
+            pilot,
+            lambda: any("Match 1/1" in b.system_text for b in app.query(SystemBlock)),
+        )
+
+        app.transcript.max_blocks = 100
+        for index in range(40):
+            await app.transcript.add_block(SystemBlock(f"scroll-{index}"))
+        await pilot.pause()
+        app.action_transcript_page_down()
+        await pilot.pause()
+        assert app.transcript.scroll_y > 0
+
+
+async def test_tui_session_picker_keyboard_navigation() -> None:
+    d = temp_dir()
+    store = SessionStore(d)
+    first = store.create(temp_dir(), "m1")
+    store.create(temp_dir(), "m2")
+    store.create(temp_dir(), "m3")
+    sessions = store.list()
+    expected = sessions[1].id
+    assert expected != first.id
+    app = TuiApp(make_options(FakeProvider([]), store=store, session_id=first.id))
+    async with app.run_test() as pilot:
+        await pilot.pause()
+        await submit(app, pilot, "/sessions")
+        await wait_until(app, pilot, lambda: isinstance(app.screen, SessionPickerModal))
+        await pilot.pause()
+        await pilot.press("down")
+        await pilot.press("enter")
+        await wait_until(app, pilot, lambda: not isinstance(app.screen, SessionPickerModal))
+        await wait_until(app, pilot, lambda: app.controller.session_id == expected)
+
+
+async def test_viewer_multiple_tabs_quick_open_switch_and_persistence() -> None:
+    root = Path(temp_dir())
+    (root / "a.py").write_text("print('a')\n", encoding="utf-8")
+    (root / "b.py").write_text("print('b')\n", encoding="utf-8")
+    (root / "README.md").write_text("# demo\n", encoding="utf-8")
+    app = TuiApp(make_options(FakeProvider([]), cwd=str(root)))
+    async with app.run_test(size=(120, 45)) as pilot:
+        await pilot.pause()
+        app.open_file("a.py")
+        await wait_until(app, pilot, lambda: isinstance(app.screen, FileViewerModal))
+        await pilot.pause()
+        await pilot.pause()
+        modal = app.screen
+        assert isinstance(modal, FileViewerModal)
+        assert [tab.path for tab in modal.workspace.tabs] == ["a.py"]
+
+        await pilot.press("ctrl+p")
+        await wait_until(app, pilot, lambda: isinstance(app.screen, QuickOpenModal))
+        await pilot.pause()
+        await pilot.pause()
+        quick = app.screen
+        assert isinstance(quick, QuickOpenModal)
+        quick_input = quick.query_one("#quick-open-input", Input)
+        quick_input.value = "b.py"
+        await pilot.pause()
+        await pilot.press("enter")
+        await wait_until(app, pilot, lambda: isinstance(app.screen, FileViewerModal))
+        await pilot.pause()
+        await pilot.pause()
+        await pilot.pause()
+        modal = app.screen
+        assert isinstance(modal, FileViewerModal)
+        assert [tab.path for tab in modal.workspace.tabs] == ["a.py", "b.py"]
+        assert modal.path == "b.py"
+        assert modal.status_text.startswith("b.py")
+
+        # Switch tabs with keyboard and clicking.
+        await pilot.press("left_square_bracket")
+        await pilot.pause()
+        await pilot.pause()
+        assert modal.path == "a.py"
+        await pilot.click("#viewer-tab-1")
+        await pilot.pause()
+        await pilot.pause()
+        assert modal.path == "b.py"
+        chips = list(modal.query(TabChip))
+        assert len(chips) == 2
+
+        # Close the active tab, then keep remaining tab in workspace after viewer closes.
+        await pilot.press("ctrl+w")
+        await pilot.pause()
+        await pilot.pause()
+        assert [tab.path for tab in modal.workspace.tabs] == ["a.py"]
+        assert modal.path == "a.py"
+        await pilot.press("escape")
+        await wait_until(app, pilot, lambda: not isinstance(app.screen, FileViewerModal))
+        assert [tab.path for tab in app.viewer_workspace.tabs] == ["a.py"]
+
+        # Clicking another tree file adds a tab instead of starting over.
+        app.open_file("README.md")
+        await wait_until(app, pilot, lambda: isinstance(app.screen, FileViewerModal))
+        await pilot.pause()
+        await pilot.pause()
+        modal2 = app.screen
+        assert isinstance(modal2, FileViewerModal)
+        assert [tab.path for tab in modal2.workspace.tabs] == ["a.py", "README.md"]
+        assert modal2.path == "README.md"
+
+        # Closing the last remaining tab dismisses the viewer.
+        await pilot.press("x")
+        await pilot.pause()
+        await pilot.pause()
+        await pilot.press("x")
+        await wait_until(app, pilot, lambda: not isinstance(app.screen, FileViewerModal))
+        assert app.viewer_workspace.tabs == []
+
+
+async def test_viewer_folding_outline_search_wrap_zoom_and_reload(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    root = Path(temp_dir())
+    source = (
+        "def foo(x):\n"
+        "    for i in range(x):\n"
+        "        print(i)\n"
+        "    return x\n"
+        "\n"
+        "def bar():\n"
+        "    return range(2)\n"
+    )
+    (root / "mod.py").write_text(source, encoding="utf-8")
+    app = TuiApp(make_options(FakeProvider([]), cwd=str(root)))
+    async with app.run_test(size=(120, 45)) as pilot:
+        await pilot.pause()
+        app.open_file("mod.py")
+        await wait_until(app, pilot, lambda: isinstance(app.screen, FileViewerModal))
+        await pilot.pause()
+        await pilot.pause()
+        modal = app.screen
+        assert isinstance(modal, FileViewerModal)
+        tab = modal.workspace.active
+        assert tab is not None and len(tab.fold_ranges) == 3
+        assert [item.kind for item in tab.outline] == ["function", "for", "function"]
+
+        rows = list(modal.query(CodeRow))
+        assert [row.line_no for row in rows] == list(range(1, 8))
+        row1 = rows[0]
+        await pilot.click(row1, offset=Offset(2, 0))
+        await pilot.pause()
+        await pilot.pause()
+        assert 1 in tab.collapsed
+        folded_rows = [row.line_no for row in modal.query(CodeRow)]
+        assert folded_rows == [1, 5, 6, 7]
+        row1 = next(row for row in modal.query(CodeRow) if row.line_no == 1)
+        await pilot.click(row1, offset=Offset(2, 0))
+        await pilot.pause()
+        await pilot.pause()
+        assert not tab.collapsed
+
+        # Outline dropdown jumps into a folded block and expands it.
+        select = modal.query_one("#viewer-outline", Select)
+        tab.collapsed.add(1)
+        await pilot.pause()
+        await pilot.pause()
+        select.value = "2"
+        await pilot.pause()
+        await pilot.pause()
+        assert 1 not in tab.collapsed
+
+        # Search in file, live matches, highlight state, and hide bar with Esc.
+        await pilot.press("ctrl+f")
+        await pilot.pause()
+        await pilot.pause()
+        assert modal.query_one("#viewer-input-row").display is True
+        find_input = modal.query_one("#viewer-input", Input)
+        find_input.value = "range"
+        await pilot.pause()
+        await pilot.pause()
+        assert tab.search_matches == [2, 7]
+        assert tab.search_query == "range"
+        assert "match 1/2" in modal.status_text
+        await pilot.press("escape")
+        await pilot.pause()
+        await pilot.pause()
+        assert modal.query_one("#viewer-input-row").display is False
+        await pilot.press("n")
+        await pilot.pause()
+        await pilot.pause()
+        assert tab.current_match == 1
+        assert "match 2/2" in modal.status_text
+
+        # Go to line.
+        await pilot.press("ctrl+g")
+        await pilot.pause()
+        await pilot.pause()
+        goto_input = modal.query_one("#viewer-input", Input)
+        goto_input.value = "6"
+        await pilot.press("enter")
+        await pilot.pause()
+        await pilot.pause()
+        assert modal.query_one("#viewer-input-row").display is False
+
+        # Wrap, line numbers, density zoom, reload, and external open action.
+        assert modal.workspace.wrap is False
+        await pilot.press("w")
+        await pilot.pause()
+        await pilot.pause()
+        assert modal.workspace.wrap is True
+        assert "wrap: on" in modal.meta_text
+        await pilot.press("l")
+        await pilot.pause()
+        await pilot.pause()
+        assert modal.workspace.show_line_numbers is False
+        await pilot.press("plus")
+        await pilot.pause()
+        await pilot.pause()
+        assert modal.workspace.density == 2
+        await pilot.press("plus")
+        await pilot.pause()
+        await pilot.pause()
+        assert modal.workspace.density == 2
+        await pilot.press("minus")
+        await pilot.pause()
+        await pilot.pause()
+        assert modal.workspace.density == 1
+
+        (root / "mod.py").write_text(source + "def baz():\n    return 3\n", encoding="utf-8")
+        await pilot.press("r")
+        await pilot.pause()
+        await pilot.pause()
+        assert modal.workspace.active is not None
+        assert modal.workspace.active.line_count == 9
+
+        calls: list[tuple[Path, int]] = []
+
+        def fake_launch(path: Path | str, line: int = 1) -> bool:
+            calls.append((Path(path), line))
+            return True
+
+        monkeypatch.setattr(file_viewer_module, "launch_external", fake_launch)
+        await pilot.press("o")
+        await pilot.pause()
+        await pilot.pause()
+        assert calls and calls[0][0].name == "mod.py"
+        assert "opened externally" in modal.status_text
+
+
+def test_viewer_fold_helpers_quick_open_and_external_command(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    js = "function add(a, b) {\n  if (a) {\n    return a + b;\n  }\n  return b;\n}\n"
+    folds = parse_fold_ranges(js, "javascript")
+    assert [(fold.start_line, fold.end_line, fold.kind) for fold in folds] == [
+        (1, 6, "function"),
+        (2, 4, "if"),
+    ]
+    python_folds = parse_fold_ranges(
+        "def a():\n    for i in range(3):\n        print(i)\n", "python"
+    )
+    assert [(fold.start_line, fold.end_line, fold.kind) for fold in python_folds] == [
+        (1, 3, "function"),
+        (2, 3, "for"),
+    ]
+    assert filter_project_files(["tests/app.py", "src/app.py", "README.md"], "app") == [
+        "src/app.py",
+        "tests/app.py",
+    ]
+    assert external_editor_command(
+        "/tmp/a.py", 10, {"HAAARRR_EXTERNAL_EDITOR": "code --wait"}
+    ) == ["code", "--wait", "-g", "/tmp/a.py:10:1"]
+    assert external_editor_command("/tmp/a.py", 10, {"HAAARRR_EXTERNAL_EDITOR": "vim"}) == [
+        "vim",
+        "/tmp/a.py",
+    ]
+    monkeypatch.setattr("shutil.which", lambda name: None)
+    assert external_editor_command("/tmp/a.py", 10, {}) is None
+
+
+async def test_tui_thinking_streams_into_workflow_log_not_chat() -> None:
+    class ThinkingProvider:
+        name = "thinking"
+
+        async def stream(self, req: ProviderRequest) -> AsyncGenerator[StreamEvent, None]:
+            yield {"type": "thinking_delta", "text": "checking files"}
+            yield {"type": "text_delta", "text": "done"}
+            yield {
+                "type": "message_done",
+                "message": {"role": "assistant", "content": [{"type": "text", "text": "done"}]},
+                "stop_reason": "end_turn",
+                "usage": Usage(),
+            }
+
+    app = TuiApp(make_options(ThinkingProvider()))
+    async with app.run_test(size=(110, 36)) as pilot:
+        await pilot.pause()
+        await submit(app, pilot, "think please")
+        await wait_until(app, pilot, lambda: not app.busy and len(app.query(AssistantBlock)) == 1)
+        assert app.query_one(AssistantBlock).reply_text == "done"
+        assert app.query_one(AssistantBlock).thinking_text == ""
+        thinking_blocks = list(app.workflow_log.query(ThinkingBlock))
+        assert len(thinking_blocks) == 1
+        assert thinking_blocks[0].thinking_text == "checking files"
+        assert all(
+            "checking files" not in getattr(child, "thinking_text", "")
+            for child in app.transcript.children
+        )

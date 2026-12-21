@@ -2,12 +2,14 @@
 
 The plain REPL and the TUI share the same ReplOptions and engine; this
 controller keeps the TUI free of printing/input and returns structured
-outcomes for widgets to render.
+outcomes for widgets to render. It is also the single source of slash-command
+dispatch and activity tracking for the TUI.
 """
 
 from __future__ import annotations
 
 import asyncio
+from collections.abc import Callable
 from dataclasses import dataclass, field
 
 from haaarrr.agent.compaction import (
@@ -21,7 +23,7 @@ from haaarrr.attachments import AttachmentError, build_user_message
 from haaarrr.budget import Budget
 from haaarrr.routing import Router
 from haaarrr.session.store import SessionStore
-from haaarrr.types import Message, Usage
+from haaarrr.types import Message, ToolUseBlock, Usage
 from haaarrr.ui.commands import SessionState, handle_slash
 from haaarrr.ui.repl import ReplOptions
 from haaarrr.workflows.base import WorkflowContext
@@ -36,6 +38,38 @@ class TurnOutcome:
     notice: str | None = None
     error: str | None = None
     budget_exceeded: str | None = None
+
+
+@dataclass
+class SlashOutcome:
+    message: str | None = None
+    action: str | None = None
+    value: str | None = None
+    error: bool = False
+
+
+@dataclass
+class ActivityState:
+    active_tools: dict[str, str] = field(default_factory=dict)
+    tool_counts: dict[str, int] = field(default_factory=dict)
+    skills_used: list[str] = field(default_factory=list)
+
+    def tool_started(self, call: ToolUseBlock) -> None:
+        call_id = call["id"]
+        name = call["name"]
+        self.active_tools[call_id] = name
+        self.tool_counts[name] = self.tool_counts.get(name, 0) + 1
+        if name == "use_skill":
+            skill_name = call["input"].get("name")
+            if isinstance(skill_name, str) and skill_name:
+                self.record_skill(skill_name)
+
+    def tool_finished(self, call: ToolUseBlock) -> None:
+        self.active_tools.pop(call["id"], None)
+
+    def record_skill(self, name: str | None) -> None:
+        if name:
+            self.skills_used.append(name)
 
 
 class TuiController:
@@ -53,8 +87,18 @@ class TuiController:
         self.keep_recent_tokens: int = opts.keep_recent_tokens
         self.previous_summary: str | None = opts.previous_summary
         self.current_signal: asyncio.Event | None = None
+        self.last_prompt = ""
         self.running = False
         self.total_usage = Usage()
+        self.activity = ActivityState()
+        self._listeners: list[Callable[[], None]] = []
+
+    def subscribe(self, listener: Callable[[], None]) -> None:
+        self._listeners.append(listener)
+
+    def notify(self) -> None:
+        for listener in list(self._listeners):
+            listener()
 
     def abort(self) -> None:
         if self.current_signal is not None:
@@ -63,6 +107,22 @@ class TuiController:
     @property
     def busy(self) -> bool:
         return self.running or self.current_signal is not None
+
+    def tool_started(self, call: ToolUseBlock) -> None:
+        self.activity.tool_started(call)
+        self.notify()
+
+    def tool_finished(self, call: ToolUseBlock) -> None:
+        self.activity.tool_finished(call)
+        self.notify()
+
+    def record_skill(self, name: str | None) -> None:
+        self.activity.record_skill(name)
+        self.notify()
+
+    def clear_active_tools(self) -> None:
+        self.activity.active_tools.clear()
+        self.notify()
 
     def _record_usage(self, usage: Usage) -> None:
         self.total_usage.input_tokens += usage.input_tokens
@@ -79,6 +139,7 @@ class TuiController:
             self.total_usage.cost_usd = (self.total_usage.cost_usd or 0.0) + usage.cost_usd
         if self.budget is not None:
             self.budget.add(usage)
+        self.notify()
 
     async def run_compaction(self, force: bool) -> str | None:
         if not force and not should_compact_budget(
@@ -132,22 +193,35 @@ class TuiController:
                 },
                 cwd=self.agent.ctx.cwd,
             )
+        self.notify()
         return f"Compacted {before} messages into {len(result.messages)}."
 
-    async def handle_slash(self, line: str) -> str | None:
+    async def handle_slash(self, line: str) -> SlashOutcome:
         if not line.startswith("/"):
-            return None
-        name, _, _arg = line[1:].partition(" ")
+            return SlashOutcome(message=None)
+        name, _, arg = line[1:].partition(" ")
         if name in ("exit", "quit"):
-            return None
+            return SlashOutcome(action="exit")
+        if name == "help":
+            return SlashOutcome(action="help")
+        if name == "sessions":
+            return SlashOutcome(action="sessions")
+        if name == "theme":
+            return SlashOutcome(action="theme", value=arg.strip())
         if self.state is None:
             self.state = SessionState()
         if name == "clear":
             self.history.clear()
-            return "History cleared."
+            self.notify()
+            return SlashOutcome(message="History cleared.")
         if name == "compact":
-            return (await self.run_compaction(force=True)) or "Nothing to compact."
-        return handle_slash(line, self.state)
+            message = (await self.run_compaction(force=True)) or "Nothing to compact."
+            return SlashOutcome(message=message)
+        result = handle_slash(line, self.state)
+        if result is None:
+            return SlashOutcome(message=f"Unknown command: {line}", error=True)
+        self.notify()
+        return SlashOutcome(message=result)
 
     async def resume_session(self, session_id: str) -> str:
         if self.store is None:
@@ -161,6 +235,7 @@ class TuiController:
         self.previous_summary = loaded.last_summary
         self.opts.session_id = loaded.meta.id
         self.opts.previous_summary = loaded.last_summary
+        self.notify()
         return f"Resumed session {loaded.meta.id} ({len(loaded.messages)} messages)."
 
     async def _execute_agent_turn(self, message: Message | str) -> TurnResult:
@@ -179,6 +254,7 @@ class TuiController:
         line = line.strip()
         if not line:
             return TurnOutcome()
+        self.last_prompt = line
         notices: list[str] = []
         auto = await self.run_compaction(force=False)
         if auto:

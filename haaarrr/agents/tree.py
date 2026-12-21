@@ -17,6 +17,7 @@ class AgentNode:
     tier: str
     status: Status = "running"
     cost_usd: float = 0.0
+    task: str = ""
 
 
 @dataclass
@@ -25,9 +26,25 @@ class AgentTree:
 
     # TODO(9.3a): Register an agent and return its id.
     # HINT: id = len(self.nodes) + 1 (ids start at 1 and never get reused). Append and return it.
-    def add(self, name: str, role: str, tier: str, parent_id: int | None = None) -> int:
+    def add(
+        self,
+        name: str,
+        role: str,
+        tier: str,
+        parent_id: int | None = None,
+        task: str = "",
+    ) -> int:
         node_id = len(self.nodes) + 1
-        self.nodes.append(AgentNode(id=node_id, parent_id=parent_id, name=name, role=role, tier=tier))
+        self.nodes.append(
+            AgentNode(
+                id=node_id,
+                parent_id=parent_id,
+                name=name,
+                role=role,
+                tier=tier,
+                task=task,
+            )
+        )
         return node_id
 
     def get(self, node_id: int) -> AgentNode:

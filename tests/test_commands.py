@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from haaarrr.skills import Skill
-from haaarrr.ui.commands import SessionState, cmd_mode, cmd_permissions, cmd_skill, cmd_undo, cmd_workflow, handle_slash
+from haaarrr.ui.commands import SessionState, cmd_mode, cmd_permissions, cmd_skill, cmd_skills, cmd_undo, cmd_workflow, handle_slash
 from tests.helpers import temp_dir
 
 
@@ -55,3 +55,17 @@ def test_5_5_dispatch_is_given() -> None:
     assert handle_slash("hello", s) is None
     assert handle_slash("/exit", s) is None
     assert handle_slash("/help", s) is not None
+
+
+def test_skills_command_and_help_descriptions() -> None:
+    s = SessionState(skills={"b": Skill("b", "Bee description", "body"), "a": Skill("a", "Ay description", "body")})
+    listing = cmd_skills("", s)
+    assert "Available skills" in listing
+    assert "Bee description" in listing and "Ay description" in listing
+    assert cmd_skills("a", s) == "Skill 'a' will be used for your next message."
+    assert s.pending_skill == "a"
+    assert cmd_skills("", SessionState()) == "No skills loaded."
+    help_text = handle_slash("/help", s)
+    assert help_text is not None
+    assert "/compact" in help_text and "/skills" in help_text and "/theme" in help_text
+    assert "list available skills with descriptions" in help_text
