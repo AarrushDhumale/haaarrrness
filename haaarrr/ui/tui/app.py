@@ -310,12 +310,6 @@ class TuiApp(App[None]):
         height: 1;
         width: 1fr;
     }
-    #viewer-outline-label {
-        width: 8;
-        height: 1;
-        color: $foreground-muted;
-        padding: 0 0 0 1;
-    }
     #viewer-outline {
         width: 48;
         height: 1;
@@ -323,6 +317,7 @@ class TuiApp(App[None]):
         border: none;
         padding: 0;
         background: $hr-surface;
+        margin: 0 0 0 1;
     }
     #viewer-meta {
         width: 1fr;
@@ -616,6 +611,8 @@ class TuiApp(App[None]):
         self.refresh_side_panels()
         self.update_slash_hints()
         self.set_interval(0.4, self._refresh_live_chips)
+        for notice in self.controller.opts.notices:
+            self.call_after_refresh(self.add_system, notice, error=True)
         self.composer.focus()
 
     def on_resize(self, event: events.Resize) -> None:
@@ -885,6 +882,12 @@ class TuiApp(App[None]):
     @on(ToolStarted)
     async def handle_tool_started(self, message: ToolStarted) -> None:
         call = message.call
+        if self.current_assistant is not None:
+            self.current_assistant.break_paragraph()
+        if self.current_thinking is not None:
+            # Later reasoning gets its own block, below this tool call.
+            self.current_thinking.flush_render()
+            self.current_thinking = None
         self.files_panel.mark_call(call)
         self.controller.tool_started(call)
         card = ToolCard(call)

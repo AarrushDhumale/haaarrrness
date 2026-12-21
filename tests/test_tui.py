@@ -1035,3 +1035,60 @@ async def test_tui_thinking_streams_into_workflow_log_not_chat() -> None:
             "checking files" not in getattr(child, "thinking_text", "")
             for child in app.transcript.children
         )
+
+
+async def test_tui_text_around_a_tool_call_is_separated() -> None:
+    first = tool_reply()
+    assert first.message is not None
+    first.message["content"].insert(0, {"type": "text", "text": "I will write it."})
+    provider = FakeProvider([first, reply("Done.")])
+    app = TuiApp(make_options(provider, tools=ToolRegistry([Writer()])))
+    async with app.run_test() as pilot:
+        await pilot.pause()
+        await submit(app, pilot, "make a file")
+        await wait_until(app, pilot, lambda: not app.busy and len(provider.requests) == 2)
+        await wait_until(
+            app, pilot, lambda: app.query_one(AssistantBlock).reply_text == "I will write it.\n\nDone."
+        )
+
+
+async def test_tui_shows_startup_notices() -> None:
+    opts = make_options(FakeProvider([]))
+    opts.notices = ["ignored in .env: PATH"]
+    app = TuiApp(opts)
+    async with app.run_test() as pilot:
+        await wait_until(app, pilot, lambda: len(app.query(SystemBlock)) > 0)
+
+
+async def test_tui_usage_window_and_outline_have_one_heading() -> None:
+    app = TuiApp(make_options(FakeProvider([])))
+    async with app.run_test(size=(110, 36)) as pilot:
+        await pilot.pause()
+        await pilot.click("#usage-chip")
+        await wait_until(app, pilot, lambda: isinstance(app.screen, UsageDetailModal))
+        await pilot.pause()
+        panel = app.screen.query_one(UsagePanel)
+        assert not panel.render().plain.lstrip().startswith("Usage")  # type: ignore[union-attr]
+        await pilot.press("escape")
+        await pilot.click("#activity-chip")
+        await wait_until(app, pilot, lambda: isinstance(app.screen, ActivityDetailModal))
+        await pilot.pause()
+        activity = app.screen.query_one(ActivityPanel)
+        assert not activity.render().plain.lstrip().startswith("Activity")  # type: ignore[union-attr]
+
+
+async def test_tui_reasoning_after_a_tool_call_gets_its_own_block() -> None:
+    class ThinkingToolProvider(FakeProvider):
+        async def stream(self, req: ProviderRequest) -> AsyncGenerator[StreamEvent, None]:
+            yield {"type": "thinking_delta", "text": f"thought {len(self.requests)}"}
+            async for event in super().stream(req):
+                yield event
+
+    provider = ThinkingToolProvider([tool_reply(), reply("Done.")])
+    app = TuiApp(make_options(provider, tools=ToolRegistry([Writer()])))
+    async with app.run_test() as pilot:
+        await pilot.pause()
+        await submit(app, pilot, "make a file")
+        await wait_until(app, pilot, lambda: not app.busy and len(provider.requests) == 2)
+        await wait_until(app, pilot, lambda: len(app.query(ThinkingBlock)) == 2)
+        assert [b.thinking_text for b in app.query(ThinkingBlock)] == ["thought 0", "thought 1"]

@@ -74,7 +74,7 @@ async def test_9_2a_run_returns_final_text_and_tracks_tree() -> None:
     out = await runner.run("scan", "look around", "explorer")
     assert out == "report text"
     node = tree.nodes[0]
-    assert (node.name, node.role, node.tier, node.status, node.cost_usd) == ("scan", "explorer", "local", "done", 0.02)
+    assert (node.name, node.role, node.tier, node.status, node.cost_usd) == ("scan", "explorer", "", "done", 0.02)
     assert node.task == "look around"
     assert t.events[0].kind == "spawn"
     req = p.requests[0]
@@ -144,3 +144,14 @@ async def test_9_2b_slot_released_on_crash() -> None:
     except ToolError:
         pass
     assert state.active_children == 0
+
+
+async def test_tier_is_labelled_only_when_tiers_have_their_own_model() -> None:
+    p = FakeProvider([reply("ok")])
+    tree = AgentTree()
+    runner = SubagentRunner(
+        options(p, registry("read_file"), temp_dir()), tree, tier_providers={"local": (p, "small-model")}
+    )
+    await runner.run("scan", "go", "explorer")
+    assert tree.nodes[0].tier == "local"
+    assert p.requests[0].model == "small-model"

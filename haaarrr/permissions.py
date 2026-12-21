@@ -14,6 +14,7 @@ COMPARE: opencode docs "Permissions"; Claude Code docs "settings -> permissions"
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import re
@@ -41,7 +42,7 @@ class PermissionRule(TypedDict):
 # What the UI answers when asked.
 PromptAnswer = Literal["once", "always", "deny"]
 
-READ_ONLY_TOOLS = {"read_file", "list_files", "grep"}
+READ_ONLY_TOOLS = {"read_file", "list_files", "grep", "repo_map", "search_symbols"}
 
 
 # TODO(2.4a): What should a rule pattern be matched against?
@@ -147,6 +148,25 @@ def load_permission_config(path: str | Path) -> tuple[list[PermissionRule], list
     if not isinstance(data, dict):
         raise ValueError("permission config must be a JSON object")
     return _validate_rules(data.get("rules"), "rules"), _validate_rules(data.get("policies"), "policies")
+
+
+def load_project_permissions(path: str | Path) -> tuple[list[PermissionRule], list[PermissionRule], int]:
+    """Load a permission file that came with a project: it may restrict, never allow.
+
+    Returns (rules, policies, number of ignored allow rules).
+    """
+    rules, policies = load_permission_config(path)
+    kept_rules = [r for r in rules if r["decision"] != "allow"]
+    kept_policies = [r for r in policies if r["decision"] != "allow"]
+    ignored = len(rules) + len(policies) - len(kept_rules) - len(kept_policies)
+    return kept_rules, kept_policies, ignored
+
+
+def default_approvals_path(cwd: str | Path) -> Path:
+    """Where the 'always' answers for a project live: in the user's home, not in the project."""
+    root = Path(cwd).resolve()
+    digest = hashlib.sha256(str(root).encode("utf-8")).hexdigest()[:16]
+    return Path.home() / ".haaarrr" / "approvals" / f"{root.name}-{digest}.json"
 
 
 class ApprovalStore:

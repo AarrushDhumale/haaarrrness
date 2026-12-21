@@ -10,6 +10,7 @@ from __future__ import annotations
 import json
 import os
 import sys
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import date
 from pathlib import Path
@@ -33,7 +34,9 @@ from haaarrr.permissions import (
     LeveledChecker,
     PermissionLevel,
     PermissionRule,
+    default_approvals_path,
     load_permission_config,
+    load_project_permissions,
 )
 from haaarrr.providers.anthropic import AnthropicProvider
 from haaarrr.providers.openrouter import OpenRouterProvider
@@ -215,6 +218,21 @@ def parse_args(argv: list[str]) -> CliArgs:
     return args
 
 
+def load_rules(
+    trusted_file: str | None, cwd: str, warn: Callable[[str], None]
+) -> tuple[list[PermissionRule], list[PermissionRule]]:
+    """A file the user named is trusted; the project's own file can only restrict."""
+    if trusted_file:
+        return load_permission_config(trusted_file)
+    rules, policies, ignored = load_project_permissions(os.path.join(cwd, ".haaarrr", "permissions.json"))
+    if ignored:
+        warn(
+            f"ignored {ignored} allow rule(s) in .haaarrr/permissions.json. "
+            "To trust that file, set HAAARRR_PERMISSIONS_FILE in your shell."
+        )
+    return rules, policies
+
+
 async def main(argv: list[str]) -> int:
     try:
         args = parse_args(argv)
@@ -225,7 +243,15 @@ async def main(argv: list[str]) -> int:
         print(HELP)
         return 0
 
-    load_dotenv()
+    notices: list[str] = []
+
+    def warn(text: str) -> None:
+        notices.append(text)
+        print(f"warning: {text}", file=sys.stderr)
+
+    ignored_keys = load_dotenv()
+    if ignored_keys:
+        warn(f"ignored in .env: {', '.join(ignored_keys)}. Set these in your shell if you want them.")
     cfg = load_config()
     tracer = Tracer()
     provider_name = args.provider or "openrouter"
@@ -319,16 +345,14 @@ async def main(argv: list[str]) -> int:
         if loaded_hooks.hooks:
             hooks = loaded_hooks
 
-    rules: list[PermissionRule]
-    policies: list[PermissionRule]
-    perm_path = cfg.permissions_file or os.path.join(cwd, ".haaarrr", "permissions.json")
     try:
-        rules, policies = load_permission_config(perm_path)
+        rules, policies = load_rules(cfg.permissions_file, cwd, warn)
     except (OSError, ValueError) as e:
-        print(f"error: cannot load permissions config {perm_path}: {e}", file=sys.stderr)
+        print(f"error: cannot load permissions config: {e}", file=sys.stderr)
         return 1
-    approvals_path = cfg.approvals_file or os.path.join(cwd, ".haaarrr", "approvals.json")
-    approvals = ApprovalStore(approvals_path)
+    approvals = ApprovalStore(cfg.approvals_file or default_approvals_path(cwd))
+    if not cfg.approvals_file and os.path.isfile(os.path.join(cwd, ".haaarrr", "approvals.json")):
+        warn(f"ignored .haaarrr/approvals.json. Saved approvals are now in {approvals.path}")
     rules = [*rules, *approvals.load()]
 
     base_registry = default_registry()
@@ -618,6 +642,7 @@ async def main(argv: list[str]) -> int:
             budget=budget,
             permission_bridge=permission_bridge,
             agent_tree=subagent_tree,
+            notices=notices,
         )
         if use_tui:
             from haaarrr.ui.tui import run_tui

@@ -9,7 +9,7 @@ from __future__ import annotations
 import asyncio
 import json
 from collections.abc import Awaitable, Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Any
 
 from haaarrr.agent.compaction import (
@@ -121,6 +121,8 @@ class ReplOptions:
     budget: Budget | None = None
     permission_bridge: PermissionBridge | None = None
     agent_tree: AgentTree | None = None
+    # Startup warnings. The TUI shows them: stderr is hidden behind its screen.
+    notices: list[str] = field(default_factory=list)
 
 
 # TODO(1.6): The REPL.
@@ -150,16 +152,22 @@ async def start_repl(opts: ReplOptions) -> None:
     agent = opts.agent
 
     previous_callbacks = agent.callbacks
+    mid_line = False  # streamed text that has not ended with a newline
 
     def show_event(event: dict[str, Any]) -> None:
-        if event["type"] == "text_delta":
-            print(event["text"], end="", flush=True)
-        elif event["type"] == "thinking_delta":
-            print(c.dim(event["text"]), end="", flush=True)
+        nonlocal mid_line
+        if event["type"] in ("text_delta", "thinking_delta") and event["text"]:
+            text = event["text"] if event["type"] == "text_delta" else c.dim(event["text"])
+            print(text, end="", flush=True)
+            mid_line = not event["text"].endswith("\n")
         if previous_callbacks is not None and previous_callbacks.on_event is not None:
             previous_callbacks.on_event(event)
 
     def show_tool_start(call: ToolUseBlock) -> None:
+        nonlocal mid_line
+        if mid_line:
+            print()
+            mid_line = False
         print(c.cyan("· ") + format_tool_call(call))
         if previous_callbacks is not None and previous_callbacks.on_tool_start is not None:
             previous_callbacks.on_tool_start(call)

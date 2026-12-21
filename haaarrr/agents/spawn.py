@@ -163,6 +163,8 @@ class SubagentRunner:
         model = self.parent.model
         if self.tier_providers is not None and tier in self.tier_providers:
             provider, model = self.tier_providers[tier]
+        else:
+            tier = ""  # one model for everything: don't claim a local/remote split
         opts = dataclasses.replace(
             self.parent,
             provider=provider,

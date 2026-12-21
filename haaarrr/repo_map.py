@@ -261,6 +261,8 @@ def build_repo_map(root: str, max_files: int = 2000) -> RepoMap:
             full = Path(dirpath) / filename
             if full.suffix.lower() not in CODE_EXTENSIONS:
                 continue
+            if full.is_symlink() and root_path not in full.resolve().parents:
+                continue
             try:
                 if full.stat().st_size > MAX_FILE_BYTES:
                     continue

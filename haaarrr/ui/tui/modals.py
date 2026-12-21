@@ -372,7 +372,7 @@ def build_help_text(skills: dict[str, Skill] | None = None) -> str:
             "  Viewer tabs               click / [ ] switch, × or Ctrl+W close",
             "  Ctrl+P                    quick-open another file in a tab",
             "  Click ▾ / ▸ in gutter     fold or expand function / loop blocks",
-            "  Outline dropdown          jump to a function, class or loop",
+            "  Jump to symbol            go to a function, class or loop",
             "  Ctrl+F / Ctrl+G           find in file / go to line",
             "  w / l / + / -             wrap / line numbers / spacing zoom",
             "  o / r                     open in external editor / reload",

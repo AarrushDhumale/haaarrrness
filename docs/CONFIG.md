@@ -1,20 +1,28 @@
-# Configuration and usage
+# Configuration
 
-This document collects the runtime knobs added across the project. Defaults live in `haaarrr/config.py`; `.env` is loaded automatically from the current directory without overriding existing environment variables.
+haaarrr reads environment variables from your shell and from the `.env` file in the current directory. A value in `.env` does not replace a variable that is already set. The defaults are in `haaarrr/config.py`.
 
-## Environment (`.env`)
+The `.env` file comes with the project, so haaarrr accepts only these keys from it:
+
+- `OPENROUTER_API_KEY`, `ANTHROPIC_API_KEY`, `ANTHROPIC_AUTH_TOKEN`
+- `HAAARRR_MODEL`, `HAAARRR_EFFORT`, `HAAARRR_MAX_TOKENS`, `HAAARRR_CONTEXT_WINDOW`
+- `HAAARRR_MAX_COST`, `HAAARRR_RESERVE_TOKENS`, `HAAARRR_KEEP_RECENT_TOKENS`
+- `HAAARRR_LOCAL_MODEL`, `HAAARRR_SANDBOX`, `HAAARRR_GIT_CHECKPOINTS`
+- `HAAARRR_APP_NAME`, `HAAARRR_APP_URL`, `HAAARRR_THEME`
+
+Set all other variables in your shell, for example with `export`. haaarrr shows a warning for each key that it ignores.
+
+> **WARNING:** A `.env` file or a `.haaarrr/` directory from another person can be dangerous. Refer to [SECURITY.md](../SECURITY.md).
+
+## Environment variables
 
 ```env
-# Required for OpenRouter
+# OpenRouter
 OPENROUTER_API_KEY=sk-or-v1-...
+OPENROUTER_BASE_URL=https://openrouter.ai/api/v1
 
-# Model default (any OpenRouter slug; use cheap ones for testing)
-HAAARRR_MODEL=deepseek/deepseek-v4.1-flash
-# Other useful examples:
-# anthropic/claude-haiku-5.5
-# anthropic/claude-sonnet-5.5
-
-# Optional request/runtime settings
+# Model and limits
+HAAARRR_MODEL=anthropic/claude-sonnet-5.5
 HAAARRR_EFFORT=medium
 HAAARRR_MAX_TOKENS=16000
 HAAARRR_MAX_COST=1.00
@@ -24,86 +32,61 @@ HAAARRR_KEEP_RECENT_TOKENS=20000
 HAAARRR_SESSION_DIR=~/.haaarrr/sessions
 HAAARRR_APP_URL=https://github.com/<you>/haaarrr
 HAAARRR_APP_NAME=haaarrr
-OPENROUTER_BASE_URL=http://localhost:11434/v1
 
-# Native Anthropic adapter (use --provider anthropic)
+# Anthropic API (use --provider anthropic)
 ANTHROPIC_API_KEY=
-# or OpenRouter Messages endpoint:
-# ANTHROPIC_AUTH_TOKEN=<openrouter-key>
-# ANTHROPIC_BASE_URL=https://openrouter.ai/api
+# ANTHROPIC_AUTH_TOKEN=
+# ANTHROPIC_BASE_URL=https://api.anthropic.com
 
-# Local Ollama-compatible tier routing
+# Local model for routing
 # HAAARRR_LOCAL_BASE_URL=http://localhost:11434/v1
 # HAAARRR_LOCAL_MODEL=qwen2.5-coder:7b
 
-# Optional shell sandbox: none | auto | bwrap | docker | podman
+# Shell sandbox: none, auto, bwrap, docker or podman
 # HAAARRR_SANDBOX=none
 # HAAARRR_SANDBOX_IMAGE=bash:5
 # HAAARRR_SANDBOX_NETWORK=false
 
-# Persistent config file overrides
+# Configuration files
 # HAAARRR_PERMISSIONS_FILE=.haaarrr/permissions.json
-# HAAARRR_APPROVALS_FILE=.haaarrr/approvals.json
+# HAAARRR_APPROVALS_FILE=/home/you/approvals.json
 # HAAARRR_HOOKS_FILE=.haaarrr/hooks.json
 # HAAARRR_MCP_CONFIG=.haaarrr/mcp.json
 # HAAARRR_GIT_CHECKPOINTS=false
 ```
 
-## CLI flags
+`HAAARRR_APP_URL` and `HAAARRR_APP_NAME` identify your application to OpenRouter.
 
-Run `python -m haaarrr --help` for the live list.
+## Command flags
 
-```text
--p, --print <prompt>   headless one-shot run
-    --json             machine-readable JSON output with -p
--m, --model <id>       model slug override
-    --provider <name>  openrouter (default) or anthropic
--a, --attach <path>    attach image/document to prompt (repeatable)
-    --trajectory <path> append JSONL events/messages/results
--c, --continue         resume newest session
--r, --resume <id>      resume specific session
-    --yolo             allow all tool calls (same as --permissions yolo)
-    --mode <m>         code (default) or chat
-    --permissions <l>  manual (default), auto-safe, or yolo
-    --sandbox <mode>   none (default), auto, bwrap, docker, podman
-    --hooks <path>     hook config JSON/JSONC
-    --mcp-config <p>   MCP server config JSON/JSONC
-    --git-checkpoints  git checkpoint before each REPL turn
-    --worktree         run in a fresh git worktree
-    --explain          print plain-English trace narration to stderr
-    --max-cost <usd>   stop when session spend reaches this amount
-    --workflow <name>  force a workflow (or auto)
-    --tui              use the full-screen Textual TUI
-    --plain            use the plain ANSI REPL instead of the TUI
--h, --help             show help
-```
+To see the current list, run `python -m haaarrr --help`.
 
-On an interactive TTY, `python -m haaarrr` launches the Textual TUI by default; `--plain` forces the classic REPL and non-TTY/headless runs never start the TUI. `textual>=8.0` is a runtime dependency.
+| Flag | Function |
+|---|---|
+| `-p`, `--print <prompt>` | Run one task without the interface. |
+| `--json` | Write JSON output. Use it with `-p`. |
+| `-m`, `--model <id>` | Select the model. |
+| `--provider <name>` | Select `openrouter` (default) or `anthropic`. |
+| `-a`, `--attach <path>` | Attach a file. You can use this flag more than one time. |
+| `--trajectory <path>` | Write a log in JSONL format. |
+| `-c`, `--continue` | Continue the newest session. |
+| `-r`, `--resume <id>` | Continue a specified session. |
+| `--mode <mode>` | Select `code` (default) or `chat`. |
+| `--permissions <level>` | Select `manual` (default), `auto-safe` or `yolo`. |
+| `--yolo` | Do not ask for approval. Deny rules still apply. |
+| `--sandbox <mode>` | Select `none` (default), `auto`, `bwrap`, `docker` or `podman`. |
+| `--hooks <path>` | Use a hook file. |
+| `--mcp-config <path>` | Use an MCP server file. |
+| `--git-checkpoints` | Make a git checkpoint before each turn. |
+| `--worktree` | Run in a new git worktree. |
+| `--explain` | Describe each step in plain English. |
+| `--max-cost <usd>` | Stop when the session cost gets to this amount. |
+| `--workflow <name>` | Use a specified workflow, or `auto`. |
+| `--tui` | Use the full-screen interface. |
+| `--plain` | Use the plain interface. |
+| `-h`, `--help` | Show help. |
 
-Examples:
-
-```bash
-# Cheap read-only smoke test
-.venv/bin/python -m haaarrr -m deepseek/deepseek-v4.1-flash \
-  -p "Read README.md and list the tools in one line"
-
-# Headless write + bash with sandbox and trajectory
-.venv/bin/python -m haaarrr -m deepseek/deepseek-v4.1-flash \
-  --yolo --sandbox bwrap --json --trajectory /tmp/opencode/run.jsonl \
-  -p "Create hello.py that prints hi, run it, and reply with the output"
-
-# Attach a document or image from inside the project
-.venv/bin/python -m haaarrr -m anthropic/claude-haiku-5.5 \
-  --attach docs/PROGRESS.md --attach screenshot.png \
-  -p "Summarize the attached material"
-
-# Workflow + explain + budget
-.venv/bin/python -m haaarrr -m deepseek/deepseek-v4.1-flash \
-  --workflow routing --explain --max-cost 0.05 \
-  -p "Compare and summarize the two largest Python files"
-```
-
-## Slash commands (REPL and TUI)
+## Commands in a session
 
 ```text
 /help
@@ -122,26 +105,22 @@ Examples:
 /exit
 ```
 
-TUI-specific keys: Enter sends, Shift+Enter inserts a newline, Up/Down navigates input history at the first/last line, Tab completes slash commands/skills, Ctrl+C aborts the active turn (or clears input), Ctrl+D quits, Ctrl+S opens the session picker, Ctrl+F searches the transcript, PageUp/PageDown scrolls, F1 opens the command palette, F2 toggles the sidebar, F4 cycles the theme, and `/help` opens the keybinding/command/skill modal. Permission requests open a modal with `y` Allow once, `a` Always allow, `n`/Esc Deny.
+`/skill <name>` applies the skill to your next message. For the keys, refer to [TUI.md](TUI.md).
 
-The main transcript stays focused on user/assistant messages. The right sidebar contains **Files** (collapsible project tree with `[R]`/`[W]`/`[E]` trace markers; clicking a file opens the tabbed viewer) and the scrolling **Workflow** log (tool cards/diffs/results, workflow steps, turn notices, streamed thinking). Compact clickable bottom widgets show **Usage** (cost + context window) and **Activity** (active tools + active agents/subagents); clicking either opens a detailed modal. The Activity modal includes an interactive agent/subagent diagram whose cards reveal the task prompt on hover or click. The file viewer supports multiple tabs, Quick Open (`Ctrl+P`), folding, outline jumps, in-file find/go-to-line, wrap/line-number/spacing controls, reload and external editor launch.
+## Interface settings
 
-`/attach` paths are resolved with the same project path jail as file tools, so files must be inside the current project directory. `/skill <name>` applies the skill body to the next user message.
+| Variable | Function |
+|---|---|
+| `HAAARRR_THEME` | Select the start theme: `dark` (default) or `light`. |
+| `HAAARRR_EXTERNAL_EDITOR` | Set the editor for the file viewer, for example `code --wait`. |
 
-### TUI environment
+If `HAAARRR_EXTERNAL_EDITOR` is not set, the viewer tries `VISUAL`, `EDITOR`, `code`, `codium`, `cursor` and `xdg-open`, in this order.
 
-```bash
-# Initial theme: dark (default) or light. F4 cycles themes at runtime.
-# HAAARRR_THEME=dark
+## Permissions file
 
-# External editor used by the viewer's `o` action. VS Code/Codium/Cursor get a
-# file:line:column jump; other commands receive the absolute path.
-# HAAARRR_EXTERNAL_EDITOR=code --wait
-```
+The default path is `.haaarrr/permissions.json`. Comments are permitted.
 
-If `HAAARRR_EXTERNAL_EDITOR` is unset, the viewer tries `VISUAL`, then `EDITOR`, then `code`/`codium`/`cursor`, then `xdg-open`.
-
-## Permission config (`.haaarrr/permissions.json` or JSONC)
+Because this file comes with the project, haaarrr ignores its `allow` rules. To use `allow` rules, set `HAAARRR_PERMISSIONS_FILE` to the file in your shell. haaarrr then trusts the whole file.
 
 ```json
 {
@@ -150,18 +129,19 @@ If `HAAARRR_EXTERNAL_EDITOR` is unset, the viewer tries `VISUAL`, then `EDITOR`,
     {"tool": "bash", "pattern": "git push*", "decision": "ask"}
   ],
   "policies": [
-    {"tool": "bash", "pattern": "rm -rf *", "decision": "deny"},
     {"tool": "bash", "pattern": "sudo *", "decision": "deny"}
   ]
 }
 ```
 
-- `rules`: normal allow/ask/deny rules; deny wins over allow, then ask.
-- `policies`: hard-deny policies; always win, even over `yolo` or saved approvals.
-- Saved “always allow” responses persist to `.haaarrr/approvals.json` (or `HAAARRR_APPROVALS_FILE`); saved approvals never override policies.
-- Missing config files are treated as empty.
+- In `rules`, `deny` has priority over `allow`, and `allow` has priority over `ask`.
+- A rule in `policies` has priority over all other rules, approvals and `yolo`.
+- haaarrr saves each "always allow" answer in `~/.haaarrr/approvals/`, with one file for each project.
+- A missing file is the same as an empty file.
 
-## Hooks config (`.haaarrr/hooks.json` or JSONC)
+## Hooks file
+
+A hook is a command that haaarrr runs at a specified event.
 
 ```json
 {
@@ -170,24 +150,21 @@ If `HAAARRR_EXTERNAL_EDITOR` is unset, the viewer tries `VISUAL`, then `EDITOR`,
   ],
   "PostToolUse": [
     {"matcher": "^write_file$", "command": "python3 log_tool.py"}
-  ],
-  "PermissionRequest": [
-    {"matcher": "^bash$", "command": "./permission_policy.py"}
   ]
 }
 ```
 
-Supported events: `PreToolUse`, `PostToolUse`, `PermissionRequest`, `PreCompact`, `PostCompact`, `SessionStart`, `SessionEnd`, `UserPromptSubmit`, `Stop`.
+The events are `PreToolUse`, `PostToolUse`, `PermissionRequest`, `PreCompact`, `PostCompact`, `SessionStart`, `SessionEnd`, `UserPromptSubmit` and `Stop`.
 
-Hook scripts receive a JSON payload on stdin including `hook_event_name` and event fields (`tool`, `input`, `result`, `subject`, `cwd`, etc.). Exit code 2 or any non-zero exit blocks/fails closed. JSON stdout can return:
+The hook receives JSON on standard input. An exit code other than zero blocks the action. The hook can write this JSON:
 
 ```json
 {"decision": "allow|deny|ask", "reason": "why", "updatedInput": {"path": "new.txt"}}
 ```
 
-`updatedInput` on `PreToolUse` replaces the tool arguments before validation/execution.
+In a `PreToolUse` hook, `updatedInput` replaces the tool input.
 
-## MCP config (`.haaarrr/mcp.json` or JSONC)
+## MCP server file
 
 ```json
 {
@@ -203,41 +180,47 @@ Hook scripts receive a JSON payload on stdin including `hook_event_name` and eve
 }
 ```
 
-Current transport is **stdio** (newline-delimited JSON-RPC). haaarrr performs `initialize`, `notifications/initialized`, `tools/list`, and `tools/call`; remote tools appear as `<server>_<tool>`. Tools annotated with `readOnlyHint` are treated as read-only.
+haaarrr supports only the stdio transport. Each server tool gets the name `<server>_<tool>`. A tool with `readOnlyHint` is read-only.
 
 ## Sandbox modes
 
-- `none`: normal `bash` process.
-- `auto`: use `bwrap`, then `docker`, then `podman` if available; otherwise run normally.
-- `bwrap`: require bubblewrap; read-only host root, writable project directory, isolated network unless `HAAARRR_SANDBOX_NETWORK=true`.
-- `docker` / `podman`: run the configured image with the project mounted at `/workspace`; network disabled unless enabled via env.
+| Mode | Behavior |
+|---|---|
+| `none` | Commands run without isolation. |
+| `auto` | haaarrr uses `bwrap`, Docker or Podman. If none is installed, commands run without isolation. |
+| `bwrap` | The system is read-only and the project is writable. |
+| `docker`, `podman` | The project is in `/workspace` in the container. |
 
-Explicit requested wrappers fail with a tool error if missing instead of silently running unsandboxed.
+The network is off in a sandbox, unless `HAAARRR_SANDBOX_NETWORK=true`. If you specify a tool that is not installed, the command fails.
 
 ## Git checkpoints and worktrees
 
-- `--git-checkpoints` / `HAAARRR_GIT_CHECKPOINTS=true`: before each REPL turn, create a dangling git commit capturing the whole working tree (no branch move, no stash). `/undo` first restores in-memory per-file snapshots, then falls back to the latest git checkpoint.
-- `--worktree`: create a new branch + `git worktree` under `.haaarrr/worktrees/` and run the agent there; the main checkout is untouched. Requires a git repo with at least one commit.
+With `--git-checkpoints`, haaarrr saves the working tree in a git commit before each turn. It does not move your branch. `/undo` uses the saved copy of each file first, then the newest checkpoint.
+
+> **WARNING:** A checkpoint restore removes files that you added after the checkpoint. Save your new files first.
+
+A checkpoint does not include ignored files.
+
+With `--worktree`, the agent works in `.haaarrr/worktrees/` on a new branch. The repository must have one commit or more.
 
 ## Attachments
 
-Supported by `--attach` / `-a` and `/attach`:
+Use `--attach` or `/attach`. The file must be in the project directory.
 
-- Images: `.png`, `.jpg`/`.jpeg`, `.gif`, `.webp` → base64 image blocks for OpenRouter/Anthropic.
-- Text/code: `.txt`, `.md`, `.csv`, `.tsv`, `.json`, `.jsonl`, `.yaml`, `.yml`, `.toml`, `.xml`, source code, etc.
-- Documents: `.html`/`.htm`, `.pdf`, `.docx`, `.xlsx`/`.xlsm`, `.pptx`, `.odt`/`.ods`/`.odp`, `.rtf`.
-- Limits: 20 MB per file; extracted document text capped at 100k characters; paths must stay inside the project.
+- Images: PNG, JPEG, GIF and WebP.
+- Text and source code.
+- Documents: HTML, PDF, DOCX, XLSX, PPTX, ODT, ODS, ODP and RTF.
 
-PDF extraction uses `pdftotext` when installed, with a basic stream fallback; DOCX/XLSX/PPTX/ODF use Python stdlib zip/XML parsing (no extra dependencies).
+The maximum file size is 20 MB. haaarrr keeps a maximum of 100,000 characters of document text. It does not read text in scanned images.
 
-## Eval harness and trajectories
+## Evaluation and logs
 
 ```bash
 .venv/bin/python -m haaarrr.evals \
-  --model deepseek/deepseek-v4.1-flash \
-  --output /tmp/opencode/eval-runs
+  --model anthropic/claude-haiku-5.5 \
+  --output /tmp/eval-runs
 ```
 
-Built-in tasks: `read_and_answer`, `create_script`, `fix_bug`, `edit_readme`. Results include pass/fail, token usage, cost, duration, and JSONL trajectory paths; `results.json` is written to the output directory.
+This command uses a real API and can cost money. It runs the tasks `read_and_answer`, `create_script`, `fix_bug` and `edit_readme`. The results are in `results.json` in the output directory.
 
-`--trajectory <path>` on the normal CLI writes JSONL records for messages, stream events, tool starts/ends, optional trace events, and final result. `-p --json` includes text, stop reason, usage (input/output/cache/cost), error, iterations, and session ID.
+`--trajectory <path>` records messages, events and tool calls. These logs can contain private data.

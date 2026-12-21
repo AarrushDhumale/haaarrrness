@@ -97,6 +97,7 @@ class AssistantBlock(Static):
     def __init__(self) -> None:
         self.reply_text = ""
         self.thinking_text = ""
+        self._break_pending = False
         self._dirty = True
         self._last_render = 0.0
         self._render_timer: Any = None
@@ -132,7 +133,15 @@ class AssistantBlock(Static):
         self._last_render = time.monotonic()
         self.update(self._build())
 
+    def break_paragraph(self) -> None:
+        """Start the next text on a new paragraph (a tool call came in between)."""
+        self._break_pending = bool(self.reply_text)
+
     def append_text(self, chunk: str) -> None:
+        if self._break_pending and chunk:
+            self.reply_text = self.reply_text.rstrip() + "\n\n"
+            chunk = chunk.lstrip("\n")
+            self._break_pending = False
         self.reply_text += chunk
         self._schedule_render()
 

@@ -284,7 +284,6 @@ class UsagePanel(Static):
         lines = usage_detail_lines(controller)
         self.usage_text = "\n".join(lines)
         out = Text()
-        out.append("Usage\n", style=f"bold {palette.title_color}")
         for line in lines[1:]:
             label, sep, value = line.strip().partition(":")
             if sep:
@@ -324,7 +323,6 @@ class ActivityPanel(Static):
         state = controller.state
         lines: list[str] = ["Activity"]
         out = Text()
-        out.append("Activity\n", style=f"bold {palette.title_color}")
 
         def add(line: str, style: str = "") -> None:
             lines.append(line)

@@ -315,10 +315,9 @@ class FileViewerModal(ModalScreen[None]):
         with Vertical(id="file-dialog"):
             yield Horizontal(id="viewer-tabs")
             with Horizontal(id="viewer-toolbar"):
-                yield Static(Text("Outline"), id="viewer-outline-label")
                 yield Select(
                     [("No symbols", "none")],
-                    prompt="Outline",
+                    prompt="Jump to symbol",
                     id="viewer-outline",
                     compact=True,
                     allow_blank=True,

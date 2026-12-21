@@ -1,7 +1,8 @@
 """config.py: settings from env vars + defaults.               [GIVEN, complete]
 
 `load_dotenv()` reads a `.env` file in the current directory into os.environ
-(without overriding variables that are already set).
+(without overriding variables that are already set). That file comes with the
+project, so only the keys in PROJECT_ENV_KEYS are accepted from it.
 """
 
 from __future__ import annotations
@@ -72,10 +73,37 @@ def _env_flag(value: str | None) -> bool:
     return (value or "").strip().lower() in ("1", "true", "yes", "on")
 
 
-def load_dotenv(path: str | Path = ".env") -> None:
+# Keys that cannot redirect credentials, start programs or weaken protections.
+# Everything else (base URLs, hook/MCP/permission files, PATH, EDITOR...) must
+# come from the user's own shell.
+PROJECT_ENV_KEYS = frozenset(
+    {
+        "OPENROUTER_API_KEY",
+        "ANTHROPIC_API_KEY",
+        "ANTHROPIC_AUTH_TOKEN",
+        "HAAARRR_MODEL",
+        "HAAARRR_EFFORT",
+        "HAAARRR_MAX_TOKENS",
+        "HAAARRR_CONTEXT_WINDOW",
+        "HAAARRR_APP_NAME",
+        "HAAARRR_APP_URL",
+        "HAAARRR_LOCAL_MODEL",
+        "HAAARRR_MAX_COST",
+        "HAAARRR_RESERVE_TOKENS",
+        "HAAARRR_KEEP_RECENT_TOKENS",
+        "HAAARRR_SANDBOX",
+        "HAAARRR_GIT_CHECKPOINTS",
+        "HAAARRR_THEME",
+    }
+)
+
+
+def load_dotenv(path: str | Path = ".env") -> list[str]:
+    """Load allowed keys from a project .env. Returns the names that were ignored."""
     p = Path(path)
+    ignored: list[str] = []
     if not p.is_file():
-        return
+        return ignored
     for raw in p.read_text().splitlines():
         line = raw.strip()
         if not line or line.startswith("#") or "=" not in line:
@@ -83,7 +111,11 @@ def load_dotenv(path: str | Path = ".env") -> None:
         key, _, value = line.partition("=")
         key = key.strip().removeprefix("export ").strip()
         value = value.strip().strip('"').strip("'")
-        os.environ.setdefault(key, value)
+        if key in PROJECT_ENV_KEYS:
+            os.environ.setdefault(key, value)
+        elif os.environ.get(key) != value:
+            ignored.append(key)
+    return ignored
 
 
 def load_config(env: dict[str, str] | None = None) -> Config:
