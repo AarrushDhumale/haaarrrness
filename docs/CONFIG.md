@@ -23,6 +23,7 @@ HAAARRR_RESERVE_TOKENS=16384
 HAAARRR_KEEP_RECENT_TOKENS=20000
 HAAARRR_SESSION_DIR=~/.haaarrr/sessions
 HAAARRR_APP_URL=https://github.com/<you>/haaarrr
+HAAARRR_APP_NAME=haaarrr
 OPENROUTER_BASE_URL=http://localhost:11434/v1
 
 # Native Anthropic adapter (use --provider anthropic)
@@ -102,7 +103,7 @@ Examples:
   -p "Compare and summarize the two largest Python files"
 ```
 
-## Slash commands (REPL)
+## Slash commands (REPL and TUI)
 
 ```text
 /help
@@ -113,15 +114,32 @@ Examples:
 /undo
 /workflow [auto|name]
 /skill [name]
+/skills [name]
 /attach <path>
 /detach
 /sessions
+/theme [dark|light]
 /exit
 ```
 
-TUI-specific keys: Enter sends, Shift+Enter inserts a newline, Up/Down navigates single-line input history, Ctrl+C aborts the active turn (or clears input), Ctrl+D quits, Ctrl+S opens the session picker, `/help` opens the keybinding/command modal. Permission requests open a modal with `y` Allow once, `a` Always allow, `n`/Esc Deny. The right sidebar has **Files** (project tree with `[R]`/`[W]`/`[E]` trace markers), **Usage** (input/output/total, cache read/write, cost, budget, estimated context), and **Activity** (main/subagent tree, active and used tools, pending/used/available skills, hooks).
+TUI-specific keys: Enter sends, Shift+Enter inserts a newline, Up/Down navigates input history at the first/last line, Tab completes slash commands/skills, Ctrl+C aborts the active turn (or clears input), Ctrl+D quits, Ctrl+S opens the session picker, Ctrl+F searches the transcript, PageUp/PageDown scrolls, F1 opens the command palette, F2 toggles the sidebar, F4 cycles the theme, and `/help` opens the keybinding/command/skill modal. Permission requests open a modal with `y` Allow once, `a` Always allow, `n`/Esc Deny.
+
+The main transcript stays focused on user/assistant messages. The right sidebar contains **Files** (collapsible project tree with `[R]`/`[W]`/`[E]` trace markers; clicking a file opens the tabbed viewer) and the scrolling **Workflow** log (tool cards/diffs/results, workflow steps, turn notices, streamed thinking). Compact clickable bottom widgets show **Usage** (cost + context window) and **Activity** (active tools + active agents/subagents); clicking either opens a detailed modal. The Activity modal includes an interactive agent/subagent diagram whose cards reveal the task prompt on hover or click. The file viewer supports multiple tabs, Quick Open (`Ctrl+P`), folding, outline jumps, in-file find/go-to-line, wrap/line-number/spacing controls, reload and external editor launch.
 
 `/attach` paths are resolved with the same project path jail as file tools, so files must be inside the current project directory. `/skill <name>` applies the skill body to the next user message.
+
+### TUI environment
+
+```bash
+# Initial theme: dark (default) or light. F4 cycles themes at runtime.
+# HAAARRR_THEME=dark
+
+# External editor used by the viewer's `o` action. VS Code/Codium/Cursor get a
+# file:line:column jump; other commands receive the absolute path.
+# HAAARRR_EXTERNAL_EDITOR=code --wait
+```
+
+If `HAAARRR_EXTERNAL_EDITOR` is unset, the viewer tries `VISUAL`, then `EDITOR`, then `code`/`codium`/`cursor`, then `xdg-open`.
 
 ## Permission config (`.haaarrr/permissions.json` or JSONC)
 

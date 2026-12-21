@@ -1,6 +1,6 @@
 # Architecture
 
-This is the deep-dive companion to the README. It describes how haaarrr is put together: the request pipeline, the contracts between layers, the module map, and the design of each stage. Stages 1–11 and the full-screen Textual TUI are implemented, along with the high-priority extension set (sandboxing, git checkpoints/worktrees, hooks, MCP, evals/trajectories, repo map/symbol search, multimodal attachments). All 307 tests pass and mypy is clean. For what is currently green, see [PROGRESS.md](PROGRESS.md).
+This is the deep-dive companion to the README. It describes how haaarrr is put together: the request pipeline, the contracts between layers, the module map, and the design of each stage. Stages 1–11 and the full-screen Textual TUI are implemented, along with the high-priority extension set (sandboxing, git checkpoints/worktrees, hooks, MCP, evals/trajectories, repo map/symbol search, multimodal attachments). All 319 tests pass and mypy is clean. For what is currently green, see [PROGRESS.md](PROGRESS.md).
 
 ## Mental model
 
@@ -233,7 +233,7 @@ Six patterns sit on top of `complete()`/`run_turn`, each with a static step grap
 - **Repo map (`repo_map.py`)**: dependency-free Python AST visitor + conservative regex extractors for JS/TS/Go/Rust/Ruby/shell/Java/C-family, symbol search by substring/kind, caps/ignored directories, exposed as read-only `repo_map` and `search_symbols` tools.
 - **Attachments (`attachments.py`)**: base64 image blocks with media types; local document extraction for plain text/code, HTML parser stripping, PDF via `pdftotext` with stream fallback, DOCX/XLSX/PPTX/ODF via stdlib zip/XML, RTF basic conversion; size/text limits; `build_user_message` combines attachments and prompt. Providers serialize image blocks to OpenRouter data URLs and Anthropic base64 image sources.
 - **JSONC helper (`jsonc.py`)**: comment stripping shared by permission/hook/MCP config loaders.
-- **Full-screen TUI (`ui/tui/`):** Textual app (`app.py`) renders a main chat column (scrollable transcript, tool cards with diff previews, composer) plus a right sidebar with three live panels: **Files** (`panels.py`, bounded project tree with read/write/edit trace markers), **Usage** (input/output/total, cache read/write, cost, budget, estimated context), and **Activity** (main/subagent tree, active/used tools, pending/used/available skills, hooks). Also permission/help/session modals, compact status bar, and footer. `controller.py` holds shared turn/slash/compaction/session/budget orchestration and returns structured `TurnOutcome`s; widgets post/consume Textual messages from `LoopCallbacks`. CLI launches TUI by default on a TTY (`--plain` fallback) through an async `run_tui`; `PermissionBridge` lets the TUI satisfy permission prompts with a modal Future. `tests/test_tui.py` uses Textual Pilot with `FakeProvider`.
+- **Full-screen TUI (`ui/tui/`):** Textual app (`app.py`) renders a clean main chat column (user/assistant transcript, composer) plus a right sidebar with **Files** (`panels.py`, collapsible project tree with read/write/edit trace markers; clicking opens `file_viewer.py` tabbed viewer with Pygments highlighting, folding, outline, find/go-to-line, wrap/zoom, Quick Open and external open) and **Workflow** (`WorkflowLog`, dedicated scrolling panel for tool cards/diffs/results, workflow steps, turn notices and thinking). Clickable bottom **Usage**/**Activity** chips open detailed modals; Activity detail uses `agents_view.py` (`AgentCard`/`AgentDiagram`) to draw an interactive connected agent/subagent diagram with hover/click task details. Also permission/help/session/search/detail modals, compact status bar, and footer. `controller.py` holds shared turn/slash/compaction/session/budget orchestration and returns structured `TurnOutcome`s; widgets post/consume Textual messages from `LoopCallbacks`. CLI launches TUI by default on a TTY (`--plain` fallback) through an async `run_tui`; `PermissionBridge` lets the TUI satisfy permission prompts with a modal Future. `tests/test_tui.py` uses Textual Pilot with `FakeProvider`.
 
 ## Module map
 
@@ -266,9 +266,9 @@ Six patterns sit on top of `complete()`/`run_turn`, each with a static step grap
 | `haaarrr/bench.py` | counting provider and table formatting | 10.1 |
 | `haaarrr/skills.py` | skill loading, prompt section, `use_skill` | 11.1 |
 | `haaarrr/workflows/` | six workflow patterns, selector, base types | 8.x |
-| `haaarrr/agents/` | spawn policy, subagent runner, task tool, tree | 9.x |
+| `haaarrr/agents/` | spawn policy, subagent runner, task tool, tree with per-agent task/cost | 9.x |
 | `haaarrr/ui/repl.py` | plain interactive loop, streaming display, permission prompt/bridge | 1.6, 2.4e |
-| `haaarrr/ui/tui/` | Textual app, widgets, sidebar panels, modals, TUI controller | Stage 12 |
+| `haaarrr/ui/tui/` | Textual app: clean chat, Workflow log, file viewer, usage/activity widgets/modals, agent diagram, controller | Stage 12 |
 | `haaarrr/ui/commands.py` | slash commands and session state | 5.1d, 5.3c, 5.4d, 8.3, 11.1e |
 | `haaarrr/ui/flow.py` | Rich workflow diagram and agent tree | 6.4 |
 | `haaarrr/app.py` | assembles stages 5–11 into one stack | given |
@@ -277,7 +277,6 @@ Six patterns sit on top of `complete()`/`run_turn`, each with a static step grap
 | `haaarrr/hooks.py` | lifecycle hook scripts around tools/permissions/sessions/compaction | extension |
 | `haaarrr/mcp.py` | stdio MCP JSON-RPC client and tool adapter | extension |
 | `haaarrr/evals.py` | isolated task runner, results summary, trajectory output | extension |
-| `haaarrr/repo_map.py` | lightweight symbol index + repo_map/search_symbols tools | extension |
 | `haaarrr/attachments.py` | image and document extraction/attachment blocks | extension |
 | `haaarrr/jsonc.py` | JSON-with-comments stripping for config files | extension |
 | `scripts/benchmark.py` | benchmark scenarios | given |
@@ -324,6 +323,6 @@ ts/                          TypeScript/Bun mirror of early stages
 - Providers are faked in tests with `FakeProvider`/`EchoProvider` and `httpx.MockTransport`; SSE streams come from recorded fixtures in `tests/fixtures/`. No network or API key is required.
 - `tests/helpers.py` provides `temp_dir`, fixture loaders, chunked byte streams and mock HTTP clients.
 - `mypy --strict` covers both `haaarrr` and `tests` and must stay clean.
-- Current suite: **307 tests pass** (255 scaffold tests + 43 extension tests + 9 TUI pilot tests), including `tests/test_app.py` integration tests for `build_stack` wiring stages 5–11.
+- Current suite: **319 tests pass** (256 scaffold tests + 43 extension tests + 20 TUI pilot tests), including `tests/test_app.py` integration tests for `build_stack` wiring stages 5–11.
 - `scripts/benchmark.py` runs offline; `python -m haaarrr.evals` can run live/cheap-model tasks with JSONL trajectories.
 - `tests/test_*.py` covers every stage plus `*advanced`, `sandbox`, `git_checkpoints`, `hooks`, `mcp`, `evals`, `repo_map`, `multimodal`, and `tui`.

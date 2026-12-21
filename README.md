@@ -4,7 +4,7 @@ A small coding agent for the terminal, built from scratch in Python.
 
 This repo started as a hands-on way to learn how AI coding agents work: a tiny agent loop grown stage by stage into a harness with tools, permissions, undo checkpoints, context compaction, local-model routing, workflows, subagents and skills. Every piece is small and typed, and the test suite runs offline.
 
-> **Where things stand:** Stages 1–11 are implemented plus a full-screen Textual TUI, and all **307 tests pass** (`mypy` strict clean). Beyond the core stages, the repo includes token-budget compaction, persistent permissions/policies/approvals, optional shell sandboxing (`bwrap`/Docker/Podman), git checkpoints and worktrees, MCP stdio tools, lifecycle hooks, an eval/trajectory harness, a lightweight repo map/symbol search, and multimodal image/document attachments. See [docs/PROGRESS.md](docs/PROGRESS.md) for the exact state.
+> **Where things stand:** Stages 1–11 are implemented plus a full-screen Textual TUI, and all **319 tests pass** (`mypy` strict clean). Beyond the core stages, the repo includes token-budget compaction, persistent permissions/policies/approvals, optional shell sandboxing (`bwrap`/Docker/Podman), git checkpoints and worktrees, MCP stdio tools, lifecycle hooks, an eval/trajectory harness, a lightweight repo map/symbol search, and multimodal image/document attachments. See [docs/PROGRESS.md](docs/PROGRESS.md) for the exact state.
 
 ## What you get
 
@@ -17,7 +17,7 @@ An agent you can talk to in your terminal:
 
 Under the hood it:
 
-- runs as a full-screen TUI on a terminal (streaming transcript, tool cards, diff previews, permission modal, session picker) or the plain ANSI REPL with `--plain`
+- runs as a full-screen TUI on a terminal (clean streaming chat, a dedicated Workflow log, clickable usage/activity widgets, a tabbed file viewer, permission modals, session picker) or the plain ANSI REPL with `--plain`
 - streams replies from an LLM over plain HTTP (OpenRouter, native Anthropic Messages, or a local Ollama-compatible model)
 - reads, searches, maps symbols, writes and edits files, and runs shell commands
 - asks before doing risky things, supports permission rules/policies/levels, and can undo edits (in-memory and optionally git-backed)
@@ -64,7 +64,7 @@ chmod 600 .env
 Then:
 
 ```bash
-# Run the whole suite (307 passing, offline — no API key needed)
+# Run the whole suite (319 passing, offline — no API key needed)
 .venv/bin/pytest -q
 
 # Run one section's tests
@@ -94,7 +94,7 @@ Tests use recorded SSE fixtures, `FakeProvider`/`EchoProvider` and `httpx.MockTr
 .venv/bin/python -m haaarrr -m deepseek/deepseek-v4.1-flash --plain # plain ANSI REPL
 ```
 
-TUI features: scrollable transcript with streaming markdown + dim thinking, tool cards with running/done/error state and edit/write diff previews, permission modal (once/always/deny), multiline composer with input history, status bar (model/mode/permissions/workflow/session/routing/sandbox/git/attachments), a right sidebar with three live sections — **Files** (project tree with read/write/edit trace markers), **Usage** (input/output/cache read/cache write/total/cost/budget/context), and **Activity** (active agents/subagents tree, active/used tools, skills pending/used/available, hooks) — slash commands, `/help` modal, `/sessions` session picker, Ctrl-C abort, Ctrl-D quit.
+TUI features: clean chat transcript with throttled streaming markdown replies, a dedicated **Workflow** scrolling panel for tool cards/diffs/results, workflow steps, turn notices and streamed thinking, permission modal (once/always/deny), multiline composer with input history and slash-command/skill completion hints, status bar (model/mode/permissions/workflow/session/routing/sandbox/git/attachments), and a right sidebar with **Files** (collapsible directory tree with read/write/edit trace markers; click a file to open a tabbed viewer: syntax-highlighted code or rendered Markdown, multi-file tabs + Quick Open (`Ctrl+P`), foldable functions/loops with gutter chevrons, Outline jump dropdown, in-file find/go-to-line, wrap/line-number/spacing controls, reload, and external editor launch). Clickable bottom widgets show compact **Usage** (cost + context window) and **Activity** (currently running tools + active agents/subagents); clicking each opens its detailed modal, with Activity showing a boxed, connecting agent/subagent diagram whose cards reveal each agent's full task on hover or click. Also transcript search (`Ctrl+F`), PageUp/PageDown scrolling, session picker with keyboard navigation, dark/light themes (`/theme`, `F4`), responsive sidebar (`F2` toggles it; hidden on narrow terminals), transcript pruning, slash commands including `/skills` (lists each skill with its description), `/help` modal, `/sessions`, Ctrl-C abort, Ctrl-D quit.
 
 ### Plain REPL
 
@@ -113,9 +113,11 @@ Useful slash commands:
 /undo
 /workflow auto|<name>
 /skill <name>
+/skills [name]
 /attach <path>
 /detach
 /sessions
+/theme dark|light
 /exit
 ```
 
@@ -154,7 +156,7 @@ Runs built-in isolated tasks (`read_and_answer`, `create_script`, `fix_bug`, `ed
 - **Safety** — path jail, permission rules/policies/levels, saved approvals, shell classifier, checkpoint/`/undo`, optional `bwrap`/Docker/Podman shell sandbox
 - **Context** — JSONL sessions/resume, token-budget structured compaction, overflow recovery, stale-result trimming, read dedupe, token/cost budgets
 - **Control** — code/chat modes, local-vs-remote routing with escalation, six workflows + selector, scoped subagents/agent tree, 11 built-in skills
-- **UI** — Textual full-screen TUI (streaming transcript, tool cards/diffs, permission modal, session picker, status bar) plus plain ANSI REPL for fallback/scripts
+- **UI** — Textual full-screen TUI (clean streaming chat, Workflow log for tools/diffs/notices/thinking, tabbed file viewer, clickable usage/activity widgets, agent diagram, permission/session modals) plus plain ANSI REPL for fallback/scripts
 - **Integrations** — stdio MCP client, lifecycle hooks, multimodal attachments, trajectory logs, eval harness, git checkpoints/worktrees
 
 ## Documentation

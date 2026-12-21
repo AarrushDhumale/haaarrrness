@@ -1,18 +1,18 @@
 # Progress log / session handoff
 
-Last updated: 2026-12-20.
+Last updated: 2026-12-21.
 
 This file records the current state so a new session — human or agent — can continue without re-reading old conversations. [docs/ROADMAP.md](ROADMAP.md) is the stage-by-stage curriculum; this file records what is actually implemented, tested, and still open.
 
 ## Where things stand
 
 - **Repo:** `github.com/AarrushDhumale/haaarrrness`, branch `main`.
-- **Latest commit at handoff:** `174b28f` — `Add TUI sidebar panels for files usage and activity`.
-- **Stages:** **1–11 are implemented and tested**, plus the **full-screen Textual TUI** with sidebar panels.
-- **Tests:** **307 of 307 tests pass** (`255` scaffold tests + `43` extension tests + `9` TUI tests).
+- **Latest feature commit at handoff:** `f8f7d30` — `Redesign TUI workflow viewer and agent diagram`.
+- **Stages:** **1–11 are implemented and tested**, plus the **full-screen Textual TUI** with a clean conversation transcript, dedicated Workflow log, tabbed file viewer, clickable usage/activity widgets, themes and an interactive agent diagram.
+- **Tests:** **319 of 319 tests pass** (`256` scaffold tests + `43` extension tests + `20` TUI tests).
 - **Type checking:** `mypy haaarrr tests` is clean under strict mode.
 - **Benchmark script:** `.venv/bin/python scripts/benchmark.py` runs offline and reproduces the reference numbers in [BENCHMARKS.md](BENCHMARKS.md).
-- **Local working tree note:** `hello.py` has an uncommitted local edit (test artifact). It is intentionally left alone; check with the user before committing/overwriting it.
+- **Local working tree note:** `hello.py` has an uncommitted local edit (test artifact), and `.gitignore` has a local `hello.py` ignore entry. The ignore entry has no effect while `hello.py` is tracked. Both are intentionally left alone; check with the user before committing, reverting or overwriting them.
 
 ### Resume checklist for a new session
 
@@ -20,16 +20,25 @@ This file records the current state so a new session — human or agent — can 
 cd /home/aarrush/personal/projects/haaarrr
 git status --short
 git log --oneline -5
-.venv/bin/pytest -q             # expected: 307 passed
+.venv/bin/pytest -q             # expected: 319 passed
 .venv/bin/mypy haaarrr tests    # expected: clean
 .venv/bin/python -m haaarrr --help
 ```
 
 1. Read this file for state/invariants, [CONFIG.md](CONFIG.md) for runtime flags/config formats, and [TUI_PLAN.md](TUI_PLAN.md) for TUI details/follow-ups.
-2. Run the suite/mypy before editing; keep the tests as the specification and preserve the unrelated `hello.py` local change.
+2. Run the suite/mypy before editing; keep the tests as the specification and preserve the unrelated local `hello.py` and `.gitignore` changes.
 3. Ask the user which open item to take next (see "Still open / possible next work" below) before making broad changes.
 4. Live API testing uses `.env` (gitignored) and cheap models, e.g. `deepseek/deepseek-v4.1-flash` or `anthropic/claude-haiku-5.5`; never commit `.env` or print keys.
 5. After a green change, follow the repo commit convention: one short line, no body/trailers/attribution, then push to `origin main`.
+
+### Handoff summary (2026-12-21)
+
+- **TUI conversation/workflow separation:** main chat now shows user/assistant messages and slash-command responses only. Tool cards/diffs/results, workflow steps, turn notices, budget/abort/compaction messages and streamed thinking live in the sidebar **Workflow** scrolling log (`panels.py::WorkflowLog`, `widgets.py::WorkflowPrompt`, `widgets.py::ThinkingBlock`).
+- **Bottom widgets:** compact clickable **Usage** (cost + context window) and **Activity** (active tools + active agents/subagents) chips; clicking opens detailed modals (`UsageDetailModal`, `ActivityDetailModal`).
+- **Diagrammatic agents:** `agents_view.py` renders a virtual main-agent root plus subagent cards connected with tree arrows. Cards are hover/click selectable and expose each agent's stored task prompt; `AgentNode` now carries `task`, and `SubagentRunner` records the child prompt.
+- **File viewer:** session-persistent multi-file tabs, Quick Open (`Ctrl+P`), code folding, outline jumps, in-file find/go-to-line, wrap/line-number/spacing controls, reload and external editor launch. Markdown renders with Rich; code uses Pygments.
+- **Slash/keyboard surface:** controller-owned commands (`/skills`, `/theme`, etc.), Tab completion/hints, transcript search, PageUp/PageDown, responsive sidebar, dark/light themes and keyboard session-picker navigation.
+- **Verification at handoff:** `319` tests pass and `mypy --strict` is clean.
 
 ### Implemented core (Stages 1–11)
 
@@ -43,7 +52,7 @@ git log --oneline -5
 | 6 | Plain-English tool/command explanations, `Tracer` event bus, Rich workflow/agent-tree renderers, `--explain` narration |
 | 7 | Local Ollama-compatible health check, heuristic task classification, `Router`, `RoutedProvider` with local→remote escalation and per-tier accounting, CLI wiring for local compaction |
 | 8 | Six workflow patterns (`prompt_chain`, routing, parallel sections, vote, orchestrator-workers, evaluator-optimizer), model selector with heuristic fallback, `/workflow`, forced `--workflow` execution |
-| 9 | Spawn policy/hard limits, scoped child registries, writer serialization, `TaskTool`, `SubagentRunner`, agent-tree cost tracking, `task` wired into code mode |
+| 9 | Spawn policy/hard limits, scoped child registries, writer serialization, `TaskTool`, `SubagentRunner`, agent-tree cost/task tracking, `task` wired into code mode |
 | 10 | Counting benchmark provider/table, parallel read-only tool batches in `run_turn`, retrying provider with jittered backoff, stale-result trimming, read dedupe, budget/cost enforcement |
 | 11 | `SKILL.md` parser/loader and prompt section, `use_skill` tool, `/skill`, 11 built-in skills, JSON-schema `extract` tool with validation retry |
 
@@ -58,7 +67,7 @@ git log --oneline -5
 - **Eval + trajectories:** `haaarrr/evals.py` built-in isolated tasks, result summaries, JSONL trajectories; CLI `--trajectory` and richer `-p --json`.
 - **Repo map / symbol search:** `haaarrr/repo_map.py` with Python AST + regex extraction for common languages, plus `repo_map` and `search_symbols` read-only tools (no new dependencies).
 - **Multimodal attachments:** `ImageBlock` support in OpenRouter/Anthropic adapters; `haaarrr/attachments.py` reads images (png/jpg/gif/webp) and documents (text/code, HTML, PDF, DOCX, XLSX, PPTX, ODT/ODS/ODP, RTF); CLI `--attach` and REPL `/attach`, `/detach`.
-- **Full-screen TUI (`haaarrr/ui/tui/`):** Textual app with scrollable transcript, streaming markdown and dim thinking, tool cards with running/done/error status and edit/write diff previews, permission modal (`y`/`a`/`n`), multiline composer with history, top/bottom status bar (model, mode, permissions, workflow, session, routing, sandbox, git checkpoints, attachments), and a right sidebar with **Files** (project tree with read/write/edit trace markers), **Usage** (input/output/total/cache read/cache write/cost/budget/context), and **Activity** (main + subagent tree, active/used tools, pending/used/available skills, hooks). Also slash commands, `/help` modal, `/sessions` picker, Ctrl+C abort, Ctrl+D quit. CLI launches TUI by default on a TTY; `--tui` forces it, `--plain` keeps the ANSI REPL.
+- **Full-screen TUI (`haaarrr/ui/tui/`):** Textual app with pruned clean chat transcript (user/assistant replies, throttled markdown), dedicated **Workflow** scrolling panel for tool cards/diffs/results, workflow steps, turn notices and streamed thinking, permission modal (`y`/`a`/`n`), multiline composer with history and slash-command/skill hints, status bar (model, mode, permissions, workflow, session, routing, sandbox, git checkpoints, attachments), right sidebar with **Files** (collapsible directory tree + tabbed/foldable code & Markdown viewer with Quick Open, outline, find/go-to-line, wrap/zoom, reload and external open), and clickable bottom **Usage** (cost + context) and **Activity** (active tools + active agents/subagents) widgets that open detailed modals. Detailed Activity includes a boxed, connected agent/subagent diagram with hover/click task details. Also single-source controller slash commands including `/skills` descriptions and `/theme`, `/help` modal, `/sessions` keyboard picker, transcript search (`Ctrl+F`), PageUp/PageDown, responsive sidebar (`F2`), dark/light themes (`F4`), Ctrl+C abort, Ctrl+D quit. CLI launches TUI by default on a TTY; `--tui` forces it, `--plain` keeps the ANSI REPL.
 
 ## Test layout
 
@@ -70,21 +79,21 @@ git log --oneline -5
 | Stage 5 modes/levels/safety/checkpoints/CLI | 25 |
 | Stage 6 explain/trace/flow | 13 |
 | Stage 7 routing | 8 |
-| Stage 8 workflows/commands | 15 |
+| Stage 8 workflows/commands | 16 |
 | Stage 9 spawn/tree | 11 |
 | Stage 10 efficiency | 13 |
 | Stage 11 skills/extract | 12 |
 | App integration (`test_app.py`) | 5 |
 | High-priority extensions (`*advanced`, sandbox, git, hooks, mcp, evals, repo_map, multimodal) | 43 |
-| TUI (`test_tui.py`) | 9 |
-| **Total** | **307** |
+| TUI (`test_tui.py`) | 20 |
+| **Total** | **319** |
 
 ## Setup and commands
 
 ```bash
 cd /home/aarrush/personal/projects/haaarrr
 cp .env.example .env          # add OPENROUTER_API_KEY or ANTHROPIC_* if needed
-.venv/bin/pytest -q           # 307 passed
+.venv/bin/pytest -q           # 319 passed
 .venv/bin/mypy haaarrr tests  # strict, clean
 .venv/bin/python scripts/benchmark.py
 .venv/bin/python -m haaarrr --help
@@ -111,7 +120,7 @@ cp .env.example .env          # add OPENROUTER_API_KEY or ANTHROPIC_* if needed
 
 - **Stage 15 — server mode / gateway:** not implemented (HTTP/SSE server + clients or chat bot gateway).
 - **Stage 13/14 depth:** MCP currently stdio-only; eval harness has small built-in tasks, not full Terminal-Bench/SWE-bench Docker subsets.
-- **TUI follow-ups:** slash command autocomplete, workflow flow-chart modal/panel, dedicated skill picker modal, richer session-picker/help navigation, small-terminal responsive layout, configurable theme. (Subagent tree and files/usage/activity sidebar panels are implemented.)
+- **TUI follow-ups:** workflow flow-chart modal/panel, dedicated visual skill picker, configurable/custom themes beyond dark/light. (Slash completion hints, collapsible file tree + tabbed foldable file viewer, responsive layout, keyboard session picker, transcript search/pruning, and theming are implemented.)
 - **Optional enhancements:** session branching/fork/export, full LSP/language-server integration, richer repo map (tree-sitter), provider OAuth/subscription auth, MCP HTTP/SSE transports, docs site/demo GIF.
 - **Housekeeping:** decide whether repo should be public, add `LICENSE` (MIT suggested), add CI workflow running `pytest` + `mypy`, record a demo GIF.
 

@@ -3,9 +3,9 @@
 Each stage lists what to read first, the `TODO(x.y)` ids to fill in, and a "done when" check.
 Run one step's tests with `.venv/bin/pytest -k "2_1"` (test names look like `test_2_1a_...`).
 
-## Current status (2026-12-20)
+## Current status (2026-12-21)
 
-- **Stages 1–11 + full-screen TUI: implemented and tested.** Full suite: **307 passed**, `mypy` strict clean.
+- **Stages 1–11 + full-screen TUI: implemented and tested.** Full suite: **319 passed**, `mypy` strict clean. The TUI now separates conversation from workflow output and includes a tabbed file viewer, clickable usage/activity widgets, themes and an interactive agent diagram.
 - **High-priority extensions:** token-budget structured compaction, persistent permission rules/policies/approvals, optional shell sandbox (`bwrap`/Docker/Podman), git checkpoints/worktrees, MCP stdio client, lifecycle hooks, eval/trajectory harness, repo map/symbol search, multimodal image/document attachments. See [PROGRESS.md](PROGRESS.md) and [CONFIG.md](CONFIG.md).
 - **Stage 12 (full-screen TUI): implemented** with Textual (`haaarrr/ui/tui/`), default on TTY with `--plain` fallback; see [TUI_PLAN.md](TUI_PLAN.md).
 - **Stage 13 (MCP/hooks): implemented** as stdio MCP client + core hook events integrated with tools/permissions/REPL.
@@ -145,8 +145,8 @@ These come from fixed fixtures, not real models. Your own run is your resume num
 
 ## Stage 12: a full-screen TUI — implemented (Textual)
 
-Implemented in `haaarrr/ui/tui/` with `textual>=8.0`: scrollable streaming markdown transcript + dim thinking, tool cards with running/done/error status and edit/write diff previews, permission modal (`y`/`a`/`n`), multiline composer with history/newline, compact status bar, right sidebar with **Files** tree trace panel, **Usage** tokens/cache/cost/budget/context panel, and **Activity** agents/subagents/tools/skills panel, slash commands, `/help` modal, `/sessions` picker, Ctrl-C abort, Ctrl-D quit. Launches by default on a TTY; `--plain` keeps the classic ANSI REPL. See [TUI_PLAN.md](TUI_PLAN.md) and `tests/test_tui.py`.
-Future ideas: command autocomplete, workflow flow chart and agent-tree panels, skill picker modal, small-terminal polish. For inspiration: opencode's TUI, charmbracelet/crush (Go, Bubble Tea), and pi's `pi-tui`.
+Implemented in `haaarrr/ui/tui/` with `textual>=8.0`: clean pruned/throttled streaming markdown transcript, dedicated scrolling Workflow log for tool cards/diffs, workflow steps, notices and thinking, permission modal (`y`/`a`/`n`), multiline composer with history/newline/slash-hint completion, compact status bar, right-sidebar **Files** (collapsible tree with trace markers and tabbed/foldable file viewer with Quick Open, outline, in-file search, wrap/zoom, reload and external open) and **Workflow** log, clickable bottom **Usage** (cost + context) and **Activity** (active tools + agents) widgets with detailed modals including an interactive agent/subagent diagram with hover/click task details, slash commands including `/skills` and `/theme`, `/help` modal, keyboard `/sessions` picker, transcript search/page scroll, responsive layout, dark/light themes, Ctrl-C abort, Ctrl-D quit. Launches by default on a TTY; `--plain` keeps the classic ANSI REPL. See [TUI_PLAN.md](TUI_PLAN.md) and `tests/test_tui.py`.
+Future ideas: workflow flow-chart modal/panel, visual skill picker, custom themes, session branching/export and a demo GIF. For inspiration: opencode's TUI, charmbracelet/crush (Go, Bubble Tea), and pi's `pi-tui`.
 
 ## Stage 13: MCP and hooks — implemented (stdio + core events)
 
