@@ -1069,6 +1069,10 @@ async def test_tui_shows_startup_notices() -> None:
     app = TuiApp(opts)
     async with app.run_test() as pilot:
         await wait_until(app, pilot, lambda: len(app.query(SystemBlock)) > 0)
+        notice = app.query_one(SystemBlock)
+        assert notice.system_text == "ignored in .env: PATH"
+        assert notice.is_error is False
+        assert app.query(WelcomePanel)
 
 
 async def test_tui_usage_window_and_outline_have_one_heading() -> None:
@@ -1161,6 +1165,8 @@ async def test_tui_brand_and_welcome_wordmark_follow_theme_and_messages() -> Non
         assert app.query_one(BrandMark).art.strip()
         light = palette_for("haaarrr-light")
         assert _wordmark_color(render_wordmark(light, "micro"), 0) == light.title_color
+        assert app.query(WelcomePanel)  # slash and notice output do not hide the logo
+        await app.transcript.add_block(UserBlock("hello"))
         assert not app.query(WelcomePanel)
         assert app.query_one(BrandMark) is not None
 

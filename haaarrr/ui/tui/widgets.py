@@ -364,9 +364,10 @@ class Transcript(VerticalScroll):
         yield WelcomePanel()
 
     async def add_block(self, widget: Widget) -> None:
-        welcome = self.query(WelcomePanel)
-        if welcome:
-            await welcome.first().remove()
+        if not isinstance(widget, SystemBlock):
+            welcome = self.query(WelcomePanel)
+            if welcome:
+                await welcome.first().remove()
         await self.mount(widget)
         blocks = list(self.children)
         excess = len(blocks) - self.max_blocks

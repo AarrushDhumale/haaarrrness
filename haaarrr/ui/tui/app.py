@@ -628,7 +628,7 @@ class TuiApp(App[None]):
         self.update_slash_hints()
         self.set_interval(0.4, self._refresh_live_chips)
         for notice in self.controller.opts.notices:
-            self.call_after_refresh(self.add_system, notice, error=True)
+            self.call_after_refresh(self.add_system, notice)
         self.composer.focus()
 
     def on_resize(self, event: events.Resize) -> None:

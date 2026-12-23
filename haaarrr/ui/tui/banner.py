@@ -164,7 +164,7 @@ class BrandMark(Static):
 
 
 class WelcomePanel(Static):
-    """Empty-state wordmark shown in the transcript until the first block."""
+    """Empty-state wordmark shown in the transcript until the first conversation block."""
 
     def __init__(self) -> None:
         self.wordmark_tier: str | None = None
