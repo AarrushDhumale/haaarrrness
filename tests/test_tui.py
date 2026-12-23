@@ -30,7 +30,6 @@ from haaarrr.ui.tui.app import TuiApp
 from haaarrr.ui.tui.agents_view import AgentCard, AgentDiagram
 from haaarrr.ui.tui.banner import (
     ART,
-    BrandMark,
     WelcomePanel,
     blend_colors,
     render_wordmark,
@@ -1148,44 +1147,30 @@ def test_banner_wordmark_colors_and_opacity() -> None:
     assert blend_colors("#ffffff", "#000000", 1.0) == "#ffffff"
 
 
-async def test_tui_brand_and_welcome_wordmark_follow_theme_and_messages() -> None:
+async def test_tui_welcome_wordmark_follows_theme_and_messages() -> None:
     app = TuiApp(make_options(FakeProvider([])))
     async with app.run_test(size=(120, 40)) as pilot:
         await pilot.pause()
-        brand = app.query_one(BrandMark)
         welcome = app.query_one(WelcomePanel)
-        assert brand.wordmark_tier == "default"
-        assert brand.art.splitlines()[0].strip().startswith("█░█")
         assert welcome.wordmark_tier == "hero"
         assert welcome.art.splitlines()[1].strip().startswith("██║")
 
         await submit(app, pilot, "/theme light")
         await wait_until(app, pilot, lambda: app.theme == "haaarrr-light")
         await pilot.pause()
-        assert app.query_one(BrandMark).art.strip()
         light = palette_for("haaarrr-light")
         assert _wordmark_color(render_wordmark(light, "micro"), 0) == light.title_color
         assert app.query(WelcomePanel)  # slash and notice output do not hide the logo
         await app.transcript.add_block(UserBlock("hello"))
         assert not app.query(WelcomePanel)
-        assert app.query_one(BrandMark) is not None
 
 
-async def test_tui_brand_and_welcome_wordmark_resize_fallbacks() -> None:
+async def test_tui_welcome_wordmark_resize_fallbacks() -> None:
     app = TuiApp(make_options(FakeProvider([])))
     async with app.run_test(size=(120, 40)) as pilot:
         await pilot.pause()
-        assert app.query_one(BrandMark).wordmark_tier == "default"
         assert app.query_one(WelcomePanel).wordmark_tier == "hero"
 
-        await pilot.resize_terminal(90, 30)
-        await pilot.pause()
-        await pilot.press("f2")
-        await pilot.pause()
-        assert app.query_one(BrandMark).wordmark_tier == "micro"
-
-        await pilot.press("f2")
-        await pilot.pause()
         await pilot.resize_terminal(50, 30)
         await pilot.pause()
         assert app.query_one(WelcomePanel).wordmark_tier == "default"

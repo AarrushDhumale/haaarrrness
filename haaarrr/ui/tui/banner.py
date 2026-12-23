@@ -8,8 +8,6 @@ from rich.text import Text
 
 from haaarrr.ui.tui.theme import TuiPalette, widget_palette
 
-SIDEBAR_OPACITY = 0.85
-
 _HERO_RAW = (
     "██╗  ██╗ █████╗  █████╗  █████╗ ██████╗ ██████╗ ██████╗",
     "██║  ██║██╔══██╗██╔══██╗██╔══██╗██╔══██╗██╔══██╗██╔══██╗",
@@ -135,32 +133,6 @@ def _available_width(widget: Static) -> int:
     if width <= 0:
         width = widget.size.width
     return width
-
-
-class BrandMark(Static):
-    """Persistent sidebar masthead using the largest tier that fits."""
-
-    def __init__(self) -> None:
-        self.wordmark_tier: str | None = None
-        self.art = ""
-        super().__init__("", id="brand-mark")
-
-    def on_mount(self) -> None:
-        self.refresh_theme()
-
-    def on_resize(self, event: events.Resize) -> None:
-        self.refresh_theme()
-
-    def refresh_theme(self) -> None:
-        palette = widget_palette(self)
-        tier = tier_for_width(_available_width(self))
-        self.wordmark_tier = tier
-        if tier is None:
-            content = render_plain_wordmark(palette, opacity=SIDEBAR_OPACITY)
-        else:
-            content = render_wordmark(palette, tier, opacity=SIDEBAR_OPACITY)
-        self.art = content.plain
-        self.update(content)
 
 
 class WelcomePanel(Static):
