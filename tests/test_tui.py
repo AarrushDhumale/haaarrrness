@@ -7,8 +7,10 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from rich.console import Console
 from rich.markdown import Markdown as RichMarkdown
 from rich.syntax import Syntax
+from rich.text import Text
 from textual.geometry import Offset
 from textual.widgets import Input, Select, Static
 
@@ -26,6 +28,15 @@ from haaarrr.ui.commands import SessionState
 from haaarrr.ui.repl import PermissionBridge, ReplOptions
 from haaarrr.ui.tui.app import TuiApp
 from haaarrr.ui.tui.agents_view import AgentCard, AgentDiagram
+from haaarrr.ui.tui.banner import (
+    ART,
+    BrandMark,
+    WelcomePanel,
+    blend_colors,
+    render_wordmark,
+    tier_for_width,
+)
+from haaarrr.ui.tui.theme import palette_for
 from haaarrr.ui.tui.file_viewer import (
     CodeRow,
     FileViewerModal,
@@ -1092,3 +1103,83 @@ async def test_tui_reasoning_after_a_tool_call_gets_its_own_block() -> None:
         await wait_until(app, pilot, lambda: not app.busy and len(provider.requests) == 2)
         await wait_until(app, pilot, lambda: len(app.query(ThinkingBlock)) == 2)
         assert [b.thinking_text for b in app.query(ThinkingBlock)] == ["thought 0", "thought 1"]
+
+
+def test_banner_monolith_art_dimensions_and_tiers() -> None:
+    assert {tier: (len(lines[0]), len(lines)) for tier, lines in ART.items()} == {
+        "hero": (56, 6),
+        "default": (27, 3),
+        "micro": (21, 3),
+    }
+    for lines in ART.values():
+        assert len({len(line) for line in lines}) == 1
+    assert tier_for_width(56) == "hero"
+    assert tier_for_width(55) == "default"
+    assert tier_for_width(27) == "default"
+    assert tier_for_width(26) == "micro"
+    assert tier_for_width(21) == "micro"
+    assert tier_for_width(20) is None
+
+
+def _wordmark_color(text: Text, offset: int) -> str:
+    color = text.get_style_at_offset(Console(), offset).color
+    assert color is not None
+    return color.name
+
+
+def test_banner_wordmark_colors_and_opacity() -> None:
+    dark = palette_for("haaarrr-dark")
+    hero = render_wordmark(dark, "hero")
+    console = Console()
+    assert len(hero.plain.splitlines()) == 6
+    assert _wordmark_color(hero, 0) == dark.title_color
+    assert hero.get_style_at_offset(console, 0).bold is True
+    assert _wordmark_color(hero, 32) == dark.accent
+    assert _wordmark_color(hero, 17) == dark.primary
+
+    faded = render_wordmark(dark, "default", opacity=0.5)
+    expected = blend_colors(dark.title_color, dark.background, 0.5)
+    assert _wordmark_color(faded, 0) == expected
+    assert blend_colors("#ffffff", "#000000", 0.0) == "#000000"
+    assert blend_colors("#ffffff", "#000000", 1.0) == "#ffffff"
+
+
+async def test_tui_brand_and_welcome_wordmark_follow_theme_and_messages() -> None:
+    app = TuiApp(make_options(FakeProvider([])))
+    async with app.run_test(size=(120, 40)) as pilot:
+        await pilot.pause()
+        brand = app.query_one(BrandMark)
+        welcome = app.query_one(WelcomePanel)
+        assert brand.wordmark_tier == "default"
+        assert brand.art.splitlines()[0].strip().startswith("█░█")
+        assert welcome.wordmark_tier == "hero"
+        assert welcome.art.splitlines()[1].strip().startswith("██║")
+
+        await submit(app, pilot, "/theme light")
+        await wait_until(app, pilot, lambda: app.theme == "haaarrr-light")
+        await pilot.pause()
+        assert app.query_one(BrandMark).art.strip()
+        light = palette_for("haaarrr-light")
+        assert _wordmark_color(render_wordmark(light, "micro"), 0) == light.title_color
+        assert not app.query(WelcomePanel)
+        assert app.query_one(BrandMark) is not None
+
+
+async def test_tui_brand_and_welcome_wordmark_resize_fallbacks() -> None:
+    app = TuiApp(make_options(FakeProvider([])))
+    async with app.run_test(size=(120, 40)) as pilot:
+        await pilot.pause()
+        assert app.query_one(BrandMark).wordmark_tier == "default"
+        assert app.query_one(WelcomePanel).wordmark_tier == "hero"
+
+        await pilot.resize_terminal(90, 30)
+        await pilot.pause()
+        await pilot.press("f2")
+        await pilot.pause()
+        assert app.query_one(BrandMark).wordmark_tier == "micro"
+
+        await pilot.press("f2")
+        await pilot.pause()
+        await pilot.resize_terminal(50, 30)
+        await pilot.pause()
+        assert app.query_one(WelcomePanel).wordmark_tier == "default"

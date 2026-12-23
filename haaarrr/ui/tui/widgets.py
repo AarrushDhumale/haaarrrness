@@ -11,6 +11,7 @@ from rich.console import Group, RenderableType
 from rich.markdown import Markdown as RichMarkdown
 from rich.text import Text
 from textual import events
+from textual.app import ComposeResult
 from textual.containers import VerticalScroll
 from textual.message import Message
 from textual.widget import Widget
@@ -18,6 +19,7 @@ from textual.widgets import Static, TextArea
 
 from haaarrr.explain import describe_tool_call, summarize_result
 from haaarrr.types import ToolResultBlock, ToolUseBlock
+from haaarrr.ui.tui.banner import WelcomePanel
 from haaarrr.ui.tui.controller import TuiController
 from haaarrr.ui.tui.theme import TuiPalette, palette_for, widget_palette
 
@@ -358,7 +360,13 @@ class Transcript(VerticalScroll):
     def __init__(self) -> None:
         super().__init__(id="transcript")
 
+    def compose(self) -> ComposeResult:
+        yield WelcomePanel()
+
     async def add_block(self, widget: Widget) -> None:
+        welcome = self.query(WelcomePanel)
+        if welcome:
+            await welcome.first().remove()
         await self.mount(widget)
         blocks = list(self.children)
         excess = len(blocks) - self.max_blocks

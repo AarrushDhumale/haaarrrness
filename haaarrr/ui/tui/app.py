@@ -22,6 +22,7 @@ from haaarrr.types import Message as ChatMessage
 from haaarrr.types import ToolResultBlock, ToolUseBlock
 from haaarrr.ui.commands import SLASH_COMMANDS
 from haaarrr.ui.repl import ReplOptions
+from haaarrr.ui.tui.banner import BrandMark
 from haaarrr.ui.tui.controller import TuiController, TurnOutcome
 from haaarrr.ui.tui.modals import (
     ActivityDetailModal,
@@ -168,6 +169,20 @@ class TuiApp(App[None]):
         border: round $hr-border;
         padding: 0 1;
         background: $hr-background;
+    }
+    #brand-mark {
+        height: auto;
+        width: 100%;
+        padding: 1 0 0 0;
+        content-align: center top;
+        text-wrap: nowrap;
+    }
+    #welcome-panel {
+        height: auto;
+        width: 100%;
+        margin: 1 0 0 0;
+        content-align: center top;
+        text-wrap: nowrap;
     }
     .user-block {
         background: $hr-user-bg;
@@ -595,6 +610,7 @@ class TuiApp(App[None]):
                 yield SlashHints()
                 yield Composer()
             with Vertical(id="sidebar"):
+                yield BrandMark()
                 with VerticalScroll(id="files-scroll"):
                     yield FilesPanel(self.opts.agent.ctx.cwd)
                 yield WorkflowLog()
@@ -699,6 +715,7 @@ class TuiApp(App[None]):
                 refresh()
         self.refresh_status()
         self.refresh_side_panels()
+        self.query_one(BrandMark).refresh_theme()
         self.workflow_log.refresh_theme()
         self.update_slash_hints()
 
