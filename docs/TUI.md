@@ -6,9 +6,11 @@ The full-screen interface (TUI) starts by default in an interactive terminal. It
 
 ```text
 ┌ haaarrr ───────────────────────────────────────────────────────────┐
-│ Conversation                          │ Files                      │
-│  your messages                        │  project tree              │
-│  agent replies                        │ Workflow                   │
+│ Conversation                          │ Git                        │
+│  wordmark when empty                  │  repository, branch, count │
+│  your messages                        │ Files                      │
+│  agent replies                        │  project tree              │
+│                                       │ Workflow                   │
 │                                       │  tools, diffs, notices     │
 ├───────────────────────────────────────┴────────────────────────────┤
 │ > message box                                                      │
@@ -17,12 +19,14 @@ The full-screen interface (TUI) starts by default in an interactive terminal. It
 └────────────────────────────────────────────────────────────────────┘
 ```
 
-- The conversation shows your messages, agent replies and command results.
-- **Git** shows the repository name, the current branch and the number of changed files.
-- **Files** shows the project tree. The marks `[R]`, `[W]` and `[E]` show read, written and edited files.
+- The conversation shows the haaarrr wordmark when it is empty. The wordmark stays while only system notices are present and goes away at the first user or agent message.
+- **Git** shows the repository name, the current branch and the number of changed files. A detached branch has the `@shortsha` form, and a clean tree shows `clean`.
+- **Files** shows the project tree. The marks `[R]`, `[W]` and `[E]` show read, written and edited files. A long row is clipped to one line with `…`, so each row opens or collapses the correct item.
 - **Workflow** shows tool calls, differences, results, workflow steps, notices and reasoning text.
 - Select **Usage** to see tokens, cache, cost, budget and context.
 - Select **Activity** to see tools, skills, hooks and a diagram of agents. Select an agent to see its task.
+
+Startup notices from the CLI show as system notices in the conversation. They do not use the error color.
 
 ![Usage window with tokens and cost](images/usage.png)
 
@@ -81,7 +85,7 @@ Select a file in **Files** to open it. The viewer keeps each file in a tab. It s
 
 You can fold functions and loops with the marks in the margin. Use the **Jump to symbol** list to go to a function or class.
 
-The left margin also shows git line status in the working tree: a green bar for an added line, a blue bar for a changed line and a red `▾` for a deleted line. Changed lines have a faint background tint, and the status line shows `git +added ~changed -deleted`.
+The left margin also shows git line status in the working tree: a green `▎` for an added line, a blue `▎` for a changed line and a red `▾` for a deleted line. Added and changed lines have a faint background tint. The status line shows `git +added ~changed -deleted` when the file has changes. Reload the file with `r` to update the marks.
 
 For the theme and editor settings, refer to [CONFIG.md](CONFIG.md#interface-settings).
 
@@ -93,10 +97,11 @@ For the theme and editor settings, refer to [CONFIG.md](CONFIG.md#interface-sett
 | `controller.py` | Turns, commands, compaction, sessions and budget |
 | `widgets.py` | Conversation blocks, message box and status bar |
 | `panels.py` | Git, Files, Workflow, Usage and Activity panels |
+| `banner.py` | Wordmark for an empty conversation |
 | `git_status.py` | Repository, branch and line status from git |
 | `agents_view.py` | Agent diagram |
 | `modals.py` | Permission, session, search and help windows |
 | `file_viewer.py`, `viewer.py` | File viewer and file processing |
 | `theme.py` | Colors |
 
-The files are in `haaarrr/ui/tui/`. The tests are in `tests/test_tui.py`.
+The files are in `haaarrr/ui/tui/`. The tests are in `tests/test_tui.py` and `tests/test_git_status.py`.

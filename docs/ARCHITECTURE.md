@@ -149,6 +149,7 @@ Policies are checked first. Then `deny` has priority over `allow`, and `allow` h
 ## Other subsystems
 
 - **Explanations:** `explain.py` describes tool calls. `trace.py` records events. `ui/flow.py` draws workflows and agent trees.
+- **TUI:** the Textual interface is in `ui/tui/`. `banner.py` draws the wordmark for an empty conversation. `git_status.py` gives the sidebar Git panel and the per-line marks in the file viewer.
 - **Routing:** `routing.py` sends simple steps to a local model. It sends a failed step to the remote model.
 - **Workflows:** `direct`, `prompt_chain`, `routing`, `parallelization`, `orchestrator_workers` and `evaluator_optimizer`. A selector asks a model to choose one. It can also use simple rules.
 - **Subagents:** the `task` tool runs a child agent with a new history and limited tools. The maximum depth is 2 and the maximum number at one time is 3. A child cannot have more permissions than its parent.
@@ -180,6 +181,7 @@ Policies are checked first. Then `deny` has priority over `allow`, and `allow` h
 | `haaarrr/repo_map.py`, `attachments.py` | Code map and attachments |
 | `haaarrr/explain.py`, `trace.py`, `evals.py`, `modes.py` | Explanations, events, evaluation and modes |
 | `haaarrr/ui/` | Plain interface, commands, diagrams and `tui/` |
+| `haaarrr/ui/tui/` | Textual interface: panels, wordmark, git status, viewer and agent diagram |
 | `scripts/benchmark.py` | Benchmark |
 | `tests/` | Tests and recorded streams |
 | `ts/` | TypeScript exercise |

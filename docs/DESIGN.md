@@ -113,3 +113,11 @@ Each section gives a decision, the reason for it and its disadvantage. For the s
 **Reason:** the two interfaces use the same loop and callbacks. Scripts can use the plain or headless form.
 
 **Disadvantage:** the full-screen interface adds a dependency and more code.
+
+## 15. Git status in the TUI
+
+**Decision:** the TUI reads the repository name, branch, changed-file count and line status directly from `git`.
+
+**Reason:** the sidebar and the file viewer must show the real working tree without a new dependency. A short timeout and no optional locks keep the interface responsive.
+
+**Disadvantage:** large repositories can make a `git status` or `git diff` call slow. The file viewer sets the line marks again only when it loads or reloads a file.

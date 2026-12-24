@@ -88,7 +88,7 @@ The shell sandbox is off by default. To use it, add `--sandbox auto`. If no sand
 
 ## Features
 
-- A full-screen terminal interface and a plain text interface
+- A full-screen terminal interface with Git status, a file viewer and an agent diagram, and a plain text interface
 - File, search, symbol and shell tools
 - Permission rules, undo, and optional git checkpoints
 - Saved sessions and context compaction
