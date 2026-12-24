@@ -21,6 +21,8 @@ from rich.markdown import Markdown as RichMarkdown
 from rich.syntax import Syntax
 from rich.text import Text
 
+from haaarrr.ui.tui.git_status import GitLineState, file_line_status
+
 MARKDOWN_SUFFIXES = {".md", ".markdown", ".mdx"}
 LANGUAGE_BY_SUFFIX = {
     ".py": "python",
@@ -112,6 +114,7 @@ class TabState:
     search_query: str = ""
     search_matches: list[int] = field(default_factory=list)
     current_match: int = -1
+    git: GitLineState = field(default_factory=GitLineState)
 
     @property
     def basename(self) -> str:
@@ -275,6 +278,7 @@ def load_tab(root: Path | str, rel: str, *, dark: bool = True) -> TabState:
         fold_ranges=folds,
         outline=outline,
     )
+    tab.git = file_line_status(base, normalized, line_count=tab.line_count)
     ensure_highlighted(tab, dark=dark)
     return tab
 

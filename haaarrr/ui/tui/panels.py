@@ -15,6 +15,7 @@ from textual.widgets import Static
 from haaarrr.agent.compaction import estimate_tokens
 from haaarrr.types import ToolUseBlock
 from haaarrr.ui.tui.controller import TuiController
+from haaarrr.ui.tui.git_status import GitSummary, git_summary
 from haaarrr.ui.tui.theme import widget_palette
 
 IGNORED_DIRS = {
@@ -211,6 +212,83 @@ class FilesPanel(Static):
             return
         path = str(call["input"].get("path") or "")
         self.mark_path(path, action)
+
+
+def _clip(text: str, width: int) -> str:
+    if width <= 0:
+        return ""
+    if len(text) <= width:
+        return text
+    return text[: max(0, width - 1)] + "…"
+
+
+class GitPanel(Static):
+    """Compact repo, branch and working-tree summary for the sidebar."""
+
+    def __init__(self, cwd: str) -> None:
+        self.cwd = cwd
+        self.summary = GitSummary()
+        self.summary_text = "git"
+        super().__init__("", classes="sidebar-panel", id="git-panel")
+
+    def on_mount(self) -> None:
+        self.refresh_git()
+
+    def on_resize(self, event: events.Resize) -> None:
+        self._render_summary()
+
+    def refresh_git(self) -> None:
+        self.summary = git_summary(self.cwd)
+        self._render_summary()
+
+    def refresh_theme(self) -> None:
+        self.refresh_git()
+
+    def _render_summary(self) -> None:
+        palette = widget_palette(self)
+        summary = self.summary
+        width = self.content_region.width or self.size.width or 30
+        out = Text()
+        if not summary.available:
+            out.append("git  ", style=f"bold {palette.muted}")
+            out.append("no repository", style=f"dim {palette.muted}")
+            self.summary_text = "git  no repository"
+            self.update(out)
+            return
+
+        repo_label = "repo: "
+        repo_name = _clip(summary.repo or "?", max(0, width - len(repo_label)))
+        out.append(repo_label, style=f"bold {palette.muted}")
+        out.append(repo_name, style=f"bold {palette.primary}")
+        plain = [repo_label + repo_name]
+
+        branch = f"@{summary.branch}" if summary.detached else (summary.branch or "?")
+        status = "clean" if summary.changed == 0 else f"{summary.changed} changed"
+        status_color = palette.success if summary.changed == 0 else palette.warning
+        branch_label = "branch: "
+        suffix = f" · {status}"
+        branch_width = width - len(branch_label)
+        if branch_width >= len(branch) + len(suffix):
+            shown_branch = branch
+            inline_status = True
+        elif branch_width >= 6 + len(suffix):
+            shown_branch = _clip(branch, branch_width - len(suffix))
+            inline_status = True
+        else:
+            shown_branch = _clip(branch, branch_width)
+            inline_status = False
+        out.append("\n" + branch_label, style=f"bold {palette.muted}")
+        out.append(shown_branch, style=f"bold {palette.accent}")
+        plain.append(branch_label + shown_branch)
+        if inline_status:
+            out.append(" · ", style=f"dim {palette.muted}")
+            out.append(status, style=f"bold {status_color}")
+            plain[-1] += suffix
+        elif len(status) <= width:
+            out.append("\n  " + status, style=f"bold {status_color}")
+            plain.append("  " + status)
+        self.summary_text = "\n".join(plain)
+        self.update(out)
 
 
 def usage_detail_lines(controller: TuiController) -> list[str]:

@@ -18,6 +18,7 @@ The full-screen interface (TUI) starts by default in an interactive terminal. It
 ```
 
 - The conversation shows your messages, agent replies and command results.
+- **Git** shows the repository name, the current branch and the number of changed files.
 - **Files** shows the project tree. The marks `[R]`, `[W]` and `[E]` show read, written and edited files.
 - **Workflow** shows tool calls, differences, results, workflow steps, notices and reasoning text.
 - Select **Usage** to see tokens, cache, cost, budget and context.
@@ -80,6 +81,8 @@ Select a file in **Files** to open it. The viewer keeps each file in a tab. It s
 
 You can fold functions and loops with the marks in the margin. Use the **Jump to symbol** list to go to a function or class.
 
+The left margin also shows git line status in the working tree: a green bar for an added line, a blue bar for a changed line and a red `▾` for a deleted line. Changed lines have a faint background tint, and the status line shows `git +added ~changed -deleted`.
+
 For the theme and editor settings, refer to [CONFIG.md](CONFIG.md#interface-settings).
 
 ## Source files
@@ -89,7 +92,8 @@ For the theme and editor settings, refer to [CONFIG.md](CONFIG.md#interface-sett
 | `app.py` | Application, events and key bindings |
 | `controller.py` | Turns, commands, compaction, sessions and budget |
 | `widgets.py` | Conversation blocks, message box and status bar |
-| `panels.py` | Files, Workflow, Usage and Activity panels |
+| `panels.py` | Git, Files, Workflow, Usage and Activity panels |
+| `git_status.py` | Repository, branch and line status from git |
 | `agents_view.py` | Agent diagram |
 | `modals.py` | Permission, session, search and help windows |
 | `file_viewer.py`, `viewer.py` | File viewer and file processing |

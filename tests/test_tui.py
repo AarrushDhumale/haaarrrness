@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import subprocess
 import time
 from collections.abc import AsyncGenerator
 from pathlib import Path
@@ -56,6 +57,7 @@ from haaarrr.ui.tui.panels import (
     ActivityChip,
     ActivityPanel,
     FilesPanel,
+    GitPanel,
     UsageChip,
     UsagePanel,
     WorkflowLog,
@@ -1174,3 +1176,69 @@ async def test_tui_welcome_wordmark_resize_fallbacks() -> None:
         await pilot.resize_terminal(50, 30)
         await pilot.pause()
         assert app.query_one(WelcomePanel).wordmark_tier == "default"
+
+
+async def test_tui_git_panel_and_viewer_line_markers() -> None:
+    root = Path(temp_dir())
+    subprocess.run(["git", "-C", str(root), "init", "-q", "-b", "main"], check=True)
+    subprocess.run(
+        ["git", "-C", str(root), "config", "user.email", "dev@example.com"],
+        check=True,
+    )
+    subprocess.run(
+        ["git", "-C", str(root), "config", "user.name", "Dev"], check=True
+    )
+    mod = root / "mod.py"
+    mod.write_text("def a():\n    return 1\ndef b():\n    return 2\n", encoding="utf-8")
+    subprocess.run(["git", "-C", str(root), "add", "."], check=True)
+    subprocess.run(["git", "-C", str(root), "commit", "-qm", "initial"], check=True)
+    mod.write_text(
+        "def a():\n    return 1\ndef b():\n    return 2\ndef c():\n    return 3\n",
+        encoding="utf-8",
+    )
+    (root / "wip.py").write_text("wip = True\n", encoding="utf-8")
+
+    app = TuiApp(make_options(FakeProvider([]), cwd=str(root)))
+    async with app.run_test(size=(120, 45)) as pilot:
+        await pilot.pause()
+        panel = app.query_one(GitPanel)
+        assert panel.summary.available is True
+        assert panel.summary.repo == root.name
+        assert panel.summary.branch == "main"
+        assert panel.summary.changed == 2
+        assert f"repo: {root.name}" in panel.summary_text
+        assert "branch: main" in panel.summary_text
+        assert "2 changed" in panel.summary_text
+
+        app.open_file("mod.py")
+        await wait_until(app, pilot, lambda: isinstance(app.screen, FileViewerModal))
+        await pilot.pause()
+        await pilot.pause()
+        modal = app.screen
+        assert isinstance(modal, FileViewerModal)
+        tab = modal.workspace.active
+        assert tab is not None
+        assert tab.git.added == {5, 6}
+        assert "git +2 ~0 -0" in modal.status_text
+        rows: dict[int, str] = {}
+        for row in modal.query(CodeRow):
+            rows[row.line_no] = str(getattr(row.render(), "plain", ""))
+        assert rows[5].startswith("▎")
+        assert rows[1].startswith(" ")
+
+        mod.write_text(
+            "def a():\n    return 1\ndef b():\n    return 2\ndef c():\n"
+            "    return 3\ndef d():\n    return 4\n",
+            encoding="utf-8",
+        )
+        await pilot.press("r")
+        await pilot.pause()
+        await pilot.pause()
+        tab = modal.workspace.active
+        assert tab is not None and tab.git.added == {5, 6, 7, 8}
+        assert "git +4 ~0 -0" in modal.status_text
+
+        (root / "wip2.py").write_text("more = True\n", encoding="utf-8")
+        panel.refresh_git()
+        assert panel.summary.changed == 3
+        assert "3 changed" in panel.summary_text

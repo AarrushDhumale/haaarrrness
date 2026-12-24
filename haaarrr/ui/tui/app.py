@@ -32,7 +32,13 @@ from haaarrr.ui.tui.modals import (
     SessionPickerModal,
     UsageDetailModal,
 )
-from haaarrr.ui.tui.panels import ActivityChip, FilesPanel, UsageChip, WorkflowLog
+from haaarrr.ui.tui.panels import (
+    ActivityChip,
+    FilesPanel,
+    GitPanel,
+    UsageChip,
+    WorkflowLog,
+)
 from haaarrr.ui.tui.theme import (
     THEME_ALIASES,
     palette_for,
@@ -119,6 +125,9 @@ class TuiApp(App[None]):
         padding: 0 1;
         background: $hr-panel;
         text-wrap: nowrap;
+    }
+    #git-panel {
+        margin-bottom: 1;
     }
     #files-panel {
         border: round $primary;
@@ -602,6 +611,7 @@ class TuiApp(App[None]):
                 yield SlashHints()
                 yield Composer()
             with Vertical(id="sidebar"):
+                yield GitPanel(self.opts.agent.ctx.cwd)
                 with VerticalScroll(id="files-scroll"):
                     yield FilesPanel(self.opts.agent.ctx.cwd)
                 yield WorkflowLog()
@@ -678,6 +688,7 @@ class TuiApp(App[None]):
         self.status_bar.refresh_status(self.controller)
 
     def refresh_side_panels(self) -> None:
+        self.query_one(GitPanel).refresh_git()
         self.files_panel.refresh_tree()
         self.usage_chip.refresh_usage(self.controller)
         self.activity_chip.refresh_activity(self.controller)

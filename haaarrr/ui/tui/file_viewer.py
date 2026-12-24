@@ -16,6 +16,7 @@ from textual.screen import ModalScreen
 from textual.widgets import Input, OptionList, Select, Static
 from textual.widgets.option_list import Option
 
+from haaarrr.ui.tui.banner import blend_colors
 from haaarrr.ui.tui.theme import widget_palette
 from haaarrr.ui.tui.viewer import (
     MAX_VIEWER_LINES,
@@ -104,8 +105,21 @@ class CodeView(ScrollableContainer):
                 gutter = f" {marker} {line_no:>{number_width}} │ "
             else:
                 gutter = f" {marker} │ "
+            git_kind = self.tab.git.marker_for(line_no)
+            if git_kind == "added":
+                git_marker = "▎"
+                git_style = f"bold {palette.success}"
+            elif git_kind == "modified":
+                git_marker = "▎"
+                git_style = f"bold {palette.primary}"
+            elif git_kind == "deleted":
+                git_marker = "▾"
+                git_style = f"bold {palette.error}"
+            else:
+                git_marker = " "
+                git_style = f"dim {palette.muted}"
             out = Text()
-            out.append(" ", style=f"dim {palette.muted}")
+            out.append(git_marker, style=git_style)
             if fold is not None:
                 out.append(marker, style=f"bold {palette.accent}")
             else:
@@ -120,6 +134,12 @@ class CodeView(ScrollableContainer):
                 code_text = Text(
                     self.tab.lines[line_no - 1] if line_no <= len(self.tab.lines) else ""
                 )
+            if git_kind == "added":
+                tint = blend_colors(palette.success, palette.background, 0.12)
+                code_text.stylize(f"on {tint}")
+            elif git_kind == "modified":
+                tint = blend_colors(palette.primary, palette.background, 0.12)
+                code_text.stylize(f"on {tint}")
             if line_no == current_match_line:
                 code_text.stylize(f"on {palette.selected_bg}")
             elif line_no in matched_lines:
@@ -417,6 +437,8 @@ class FileViewerModal(ModalScreen[None]):
                 parts.append("truncated")
             if tab.kind == "code":
                 parts.append(f"{len(tab.fold_ranges)} folds")
+                if tab.git.has_changes:
+                    parts.append(f"git {tab.git.counts_text()}")
             if tab.search_query:
                 if tab.search_matches and 0 <= tab.current_match < len(tab.search_matches):
                     parts.append(
