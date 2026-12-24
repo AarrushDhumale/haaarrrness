@@ -39,6 +39,15 @@ IGNORED_DIRS = {
 }
 
 
+def _fit_tree_line(text: str, width: int) -> str:
+    """Keep each tree entry on one visual line so click rows stay aligned."""
+    if width <= 0 or len(text) <= width:
+        return text
+    if width == 1:
+        return "…"
+    return text[: width - 1] + "…"
+
+
 @dataclass
 class _TreeLine:
     text: str
@@ -124,28 +133,47 @@ class FilesPanel(Static):
         self.touched: dict[str, set[str]] = {}
         self.collapsed: set[str] = set()
         self._lines = build_tree_lines(self.root, collapsed=self.collapsed)
+        self._clip_width = 0
         self.tree_text = "Files\n  (no files)"
         super().__init__(self._make_render(), classes="sidebar-panel", id="files-panel")
 
+    def _content_width(self) -> int:
+        try:
+            width = self.content_region.width
+        except Exception:
+            width = 0
+        return max(0, width)
+
     def _make_render(self) -> Text:
         palette = widget_palette(self)
+        width = self._content_width()
+        self._clip_width = width
         out = Text()
         out.append("Files\n", style=f"bold {palette.title_color}")
         plain: list[str] = ["Files"]
         for line in self._lines:
             if line.is_dir:
                 style = f"bold {palette.accent}" if line.collapsed else f"bold {palette.dir_color}"
-                out.append(line.text + "\n", style=style)
+                out.append(_fit_tree_line(line.text, width) + "\n", style=style)
                 plain.append(line.text)
                 continue
             actions = sorted(self.touched.get(line.path or "", set()))
             if actions:
                 suffix = f"  [{'/'.join(actions)}]"
-                out.append(line.text, style=f"bold {palette.success}")
-                out.append(suffix + "\n", style=f"bold {palette.trace_color}")
+                display = _fit_tree_line(line.text + suffix, width)
+                if display.startswith(line.text):
+                    out.append(line.text, style=f"bold {palette.success}")
+                    out.append(
+                        display[len(line.text):] + "\n",
+                        style=f"bold {palette.trace_color}",
+                    )
+                else:
+                    out.append(
+                        display + "\n", style=f"bold {palette.success}"
+                    )
                 plain.append(line.text + suffix)
             else:
-                out.append(line.text + "\n", style=palette.text)
+                out.append(_fit_tree_line(line.text, width) + "\n", style=palette.text)
                 plain.append(line.text)
         if len(self._lines) == 1:
             out.append("  (empty project)\n", style=f"dim {palette.muted}")
@@ -155,6 +183,10 @@ class FilesPanel(Static):
 
     def on_mount(self) -> None:
         self.refresh_files()
+
+    def on_resize(self, event: events.Resize) -> None:
+        if event.size.width and self._content_width() != self._clip_width:
+            self.refresh_files()
 
     def refresh_files(self) -> None:
         self.update(self._make_render())

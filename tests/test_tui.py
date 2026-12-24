@@ -1242,3 +1242,45 @@ async def test_tui_git_panel_and_viewer_line_markers() -> None:
         panel.refresh_git()
         assert panel.summary.changed == 3
         assert "3 changed" in panel.summary_text
+
+
+async def test_tui_tree_long_lines_stay_single_row_and_click_aligned() -> None:
+    root = Path(temp_dir())
+    nested = root / "src" / "nested"
+    nested.mkdir(parents=True)
+    (nested / "feature_request_long_name.md").write_text("# feature\n", encoding="utf-8")
+    (nested / "another_long_filename_here.py").write_text("x = 1\n", encoding="utf-8")
+    (root / "README.md").write_text("# demo\n", encoding="utf-8")
+    app = TuiApp(make_options(FakeProvider([]), cwd=str(root)))
+    async with app.run_test(size=(120, 40)) as pilot:
+        await pilot.pause()
+        panel = app.query_one(FilesPanel)
+        lines = panel.tree_text.splitlines()
+        feature_idx = next(
+            i for i, line in enumerate(lines) if line.endswith("feature_request_long_name.md")
+        )
+        readme_idx = next(i for i, line in enumerate(lines) if line.endswith("README.md"))
+        src_idx = next(i for i, line in enumerate(lines) if line.endswith("src/"))
+        rendered = str(getattr(panel.render(), "plain", "")).splitlines()
+        assert len(rendered) == len(lines)
+        assert all(len(line) <= panel.content_region.width for line in rendered)
+        top = panel.content_region.y - panel.region.y
+
+        await pilot.click(FilesPanel, offset=Offset(2, top + feature_idx))
+        await wait_until(app, pilot, lambda: isinstance(app.screen, FileViewerModal))
+        modal = app.screen
+        assert isinstance(modal, FileViewerModal)
+        assert modal.path == "src/nested/feature_request_long_name.md"
+        await pilot.press("escape")
+        await wait_until(app, pilot, lambda: not isinstance(app.screen, FileViewerModal))
+
+        await pilot.click(FilesPanel, offset=Offset(2, top + readme_idx))
+        await wait_until(app, pilot, lambda: isinstance(app.screen, FileViewerModal))
+        modal = app.screen
+        assert isinstance(modal, FileViewerModal) and modal.path == "README.md"
+        await pilot.press("escape")
+        await wait_until(app, pilot, lambda: not isinstance(app.screen, FileViewerModal))
+
+        await pilot.click(FilesPanel, offset=Offset(2, top + src_idx))
+        await pilot.pause()
+        assert "src" in panel.collapsed
